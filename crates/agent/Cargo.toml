@@ -1,0 +1,23 @@
+[package]
+name = "onekey-files-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+futures.workspace = true
+onekey-files-common = { path = "../common" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>onekey files</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <aside class="sidebar">
+      <section class="panel brand-card">
+        <div class="eyebrow">Remote File Workbench</div>
+        <h1>onekey files</h1>
+        <p class="muted">
+          Agent-aware file manager with live task feedback.
+        </p>
+        <div class="brand-actions">
+          <button id="refreshAgentsBtn" type="button">Refresh Agents</button>
+          <button id="refreshCurrentBtn" type="button" class="ghost-button">Refresh Folder</button>
+        </div>
+      </section>
+
+      <section class="panel sidebar-section">
+        <div class="section-header">
+          <h2>Agents</h2>
+          <span id="agentCount" class="section-meta">0</span>
+        </div>
+        <ul id="agentList" class="agent-list"></ul>
+      </section>
+
+      <section class="panel sidebar-section">
+        <div class="section-header">
+          <h2>Directory Tree</h2>
+          <span id="treeStatus" class="section-meta">Idle</span>
+        </div>
+        <div id="directoryTree" class="directory-tree"></div>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <section class="panel topbar">
+        <div class="topbar-summary">
+          <div class="eyebrow">Current Agent</div>
+          <div id="selectedAgent" class="selected-agent">No agent selected</div>
+          <div id="currentPathLabel" class="muted">Path: -</div>
+        </div>
+        <div class="topbar-controls">
+          <label class="field-block">
+            <span>Current Path</span>
+            <div class="input-with-button">
+              <input id="pathInput" type="text" placeholder="Enter a path">
+              <button id="openPathBtn" type="button">Go</button>
+            </div>
+          </label>
+          <label class="field-block">
+            <span>Filter Current Directory</span>
+            <input id="filterInput" type="text" placeholder="Filter by name">
+          </label>
+        </div>
+      </section>
+
+      <section class="panel breadcrumb-bar">
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div id="selectionSummary" class="selection-summary muted">No selection</div>
+      </section>
+
+      <section class="panel action-bar">
+        <div class="action-group">
+          <button id="upBtn" type="button" class="ghost-button">Up</button>
+          <button id="previewBtn" type="button" class="ghost-button">Preview</button>
+          <button id="downloadBtn" type="button" class="ghost-button">Download</button>
+          <button id="uploadBtn" type="button">Upload</button>
+          <input id="uploadInput" type="file" hidden>
+        </div>
+        <div class="action-group">
+          <button id="mkdirBtn" type="button" class="ghost-button">New Folder</button>
+          <button id="renameBtn" type="button" class="ghost-button">Rename</button>
+          <button id="moveBtn" type="button" class="ghost-button">Move</button>
+          <button id="deleteBtn" type="button" class="danger-button">Delete</button>
+        </div>
+        <div class="action-group">
+          <button id="zipBtn" type="button" class="ghost-button">Zip</button>
+          <button id="unzipBtn" type="button" class="ghost-button">Unzip</button>
+          <button id="showHiddenBtn" type="button" class="ghost-button">Show Hidden</button>
+        </div>
+      </section>
+
+      <section class="workspace-grid">
+        <section class="panel file-pane">
+          <div class="file-pane-header">
+            <div>
+              <h2>Files</h2>
+              <p class="muted">Directories first, then files. Double-click to open.</p>
+            </div>
+            <div class="sort-meta">
+              <span id="fileCountMeta" class="muted">0 items</span>
+            </div>
+          </div>
+          <div class="file-table-shell">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th class="checkbox-col">
+                    <input id="selectAllToggle" type="checkbox" aria-label="Select all">
+                  </th>
+                  <th data-sort-key="name">Name</th>
+                  <th data-sort-key="file_type">Type</th>
+                  <th data-sort-key="size">Size</th>
+                  <th data-sort-key="modified_at">Modified</th>
+                </tr>
+              </thead>
+              <tbody id="fileTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside class="panel preview-pane">
+          <div class="preview-header">
+            <div>
+              <h2>Preview</h2>
+              <p class="muted">Selection details and lightweight file preview.</p>
+            </div>
+          </div>
+          <div id="previewMeta" class="preview-meta"></div>
+          <div id="previewBody" class="preview-body"></div>
+        </aside>
+      </section>
+
+      <section class="panel task-panel">
+        <div class="section-header">
+          <h2>Tasks</h2>
+          <span id="taskCountMeta" class="section-meta">0</span>
+        </div>
+        <ul id="taskList" class="task-list"></ul>
+      </section>
+    </section>
+  </main>
+
+  <div id="toastStack" class="toast-stack"></div>
+  <div id="contextMenu" class="context-menu hidden"></div>
+  <div id="modalRoot" class="modal-root hidden"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

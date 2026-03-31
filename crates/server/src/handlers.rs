@@ -1,0 +1,448 @@
+use std::io;
+
+use base64::Engine as _;
+use axum::{
+    body::Body,
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, Query, State,
+    },
+    http::{header, HeaderValue, StatusCode},
+    response::{Html, IntoResponse, Response},
+    Json,
+};
+use futures::{SinkExt, StreamExt};
+use onekey_files_common::{
+    kinds, ApiError, DeleteRequest, DownloadAcceptResponse, DownloadStartRequest, Endpoint,
+    Envelope, ErrorCode, FileListRequest, FileListResponse, FileOperationResponse,
+    FileStatRequest, FileStatResponse, MkdirRequest, MoveRequest, RenameRequest, TaskSummary,
+    TaskStatusPayload, TransferChunk, UnzipRequest, UploadEndRequest, UploadStartRequest,
+    ZipRequest,
+};
+use serde::Deserialize;
+use time::OffsetDateTime;
+use tokio_stream::wrappers::ReceiverStream;
+use uuid::Uuid;
+
+use crate::{
+    event::{AcceptedTaskResponse, TaskListResponse},
+    state::AppState,
+};
+
+#[derive(Debug)]
+pub struct AppError(pub ApiError);
+
+impl From<ApiError> for AppError {
+    fn from(value: ApiError) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let status = match self.0.code {
+            ErrorCode::AgentOffline => StatusCode::BAD_GATEWAY,
+            ErrorCode::InvalidPath | ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::FileNotFound => StatusCode::NOT_FOUND,
+            ErrorCode::PermissionDenied => StatusCode::FORBIDDEN,
+            ErrorCode::AlreadyExists => StatusCode::CONFLICT,
+            ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+
+        (status, Json(self.0)).into_response()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PathQuery {
+    pub path: String,
+}
+
+pub async fn healthz() -> Json<serde_json::Value> {
+    Json(serde_json::json!({"ok": true, "time": OffsetDateTime::now_utc()}))
+}
+
+pub async fn index() -> Html<&'static str> {
+    Html(include_str!("../../../web/static/index.html"))
+}
+
+pub async fn app_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        include_str!("../../../web/static/app.js"),
+    )
+}
+
+pub async fn style_css() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../../web/static/style.css"),
+    )
+}
+
+pub async fn list_agents(State(state): State<AppState>) -> Json<Vec<onekey_files_common::AgentNode>> {
+    Json(state.list_agents().await)
+}
+
+pub async fn list_tasks(State(state): State<AppState>) -> Json<TaskListResponse> {
+    Json(TaskListResponse {
+        tasks: state.list_tasks().await,
+    })
+}
+
+pub async fn get_task(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+) -> Result<Json<TaskSummary>, AppError> {
+    let task = state
+        .get_task(&task_id)
+        .await
+        .ok_or_else(|| ApiError::new(ErrorCode::FileNotFound, "task not found"))?;
+    Ok(Json(task))
+}
+
+pub async fn list_files(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Json<FileListResponse>, AppError> {
+    let payload = FileListRequest { path: query.path };
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_LIST_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn stat_file(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Json<FileStatResponse>, AppError> {
+    let payload = FileStatRequest { path: query.path };
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_STAT_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn mkdir(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(payload): Json<MkdirRequest>,
+) -> Result<Json<FileOperationResponse>, AppError> {
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_MKDIR_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn rename(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(payload): Json<RenameRequest>,
+) -> Result<Json<FileOperationResponse>, AppError> {
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_RENAME_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn move_path(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(payload): Json<MoveRequest>,
+) -> Result<Json<FileOperationResponse>, AppError> {
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_MOVE_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn delete_path(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(payload): Json<DeleteRequest>,
+) -> Result<Json<FileOperationResponse>, AppError> {
+    let response = state
+        .send_request_typed(&agent_id, kinds::FILE_DELETE_REQUEST, &payload)
+        .await?;
+    Ok(Json(response))
+}
+
+pub async fn download_file(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Response, AppError> {
+    stream_file_response(state, agent_id, query.path, true, true).await
+}
+
+pub async fn file_content(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Response, AppError> {
+    stream_file_response(state, agent_id, query.path, false, false).await
+}
+
+async fn stream_file_response(
+    state: AppState,
+    agent_id: String,
+    path: String,
+    seed_task: bool,
+    attachment: bool,
+) -> Result<Response, AppError> {
+    let task_id = Uuid::new_v4().to_string();
+    let transfer_id = Uuid::new_v4().to_string();
+    if seed_task {
+        state
+            .seed_task(
+                &task_id,
+                &agent_id,
+                kinds::TRANSFER_DOWNLOAD_START,
+                Some(path.clone()),
+            )
+            .await;
+    }
+    let rx = state.register_download_stream(transfer_id.clone()).await;
+
+    let request = DownloadStartRequest {
+        task_id: task_id.clone(),
+        transfer_id: transfer_id.clone(),
+        path,
+    };
+
+    let accepted = match state
+        .send_request_typed::<_, DownloadAcceptResponse>(
+            &agent_id,
+            kinds::TRANSFER_DOWNLOAD_START,
+            &request,
+        )
+        .await
+    {
+        Ok(payload) => payload,
+        Err(error) => {
+            state.remove_download_stream(&transfer_id).await;
+            return Err(error.into());
+        }
+    };
+
+    let stream = ReceiverStream::new(rx).map(|item| {
+        item.map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))
+    });
+
+    let mut response = Body::from_stream(stream).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&accepted.size.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    let disposition = if attachment {
+        format!("attachment; filename=\"{}\"", accepted.file_name)
+    } else {
+        format!("inline; filename=\"{}\"", accepted.file_name)
+    };
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition).unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    Ok(response)
+}
+
+pub async fn upload_file(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Query(query): Query<PathQuery>,
+    body: Body,
+) -> Result<Json<TaskStatusPayload>, AppError> {
+    let task_id = Uuid::new_v4().to_string();
+    let transfer_id = Uuid::new_v4().to_string();
+    state
+        .seed_task(
+            &task_id,
+            &agent_id,
+            kinds::TRANSFER_UPLOAD_START,
+            Some(query.path.clone()),
+        )
+        .await;
+
+    let start = UploadStartRequest {
+        task_id: task_id.clone(),
+        transfer_id: transfer_id.clone(),
+        path: query.path,
+        overwrite: true,
+    };
+    let _accepted: FileOperationResponse = state
+        .send_request_typed(&agent_id, kinds::TRANSFER_UPLOAD_START, &start)
+        .await?;
+
+    let mut body_stream = body.into_data_stream();
+    let mut seq = 0_u64;
+    while let Some(next) = body_stream.next().await {
+        let bytes = next.map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+        let chunk = TransferChunk {
+            transfer_id: transfer_id.clone(),
+            seq,
+            eof: false,
+            data: base64::engine::general_purpose::STANDARD.encode(bytes.as_ref()),
+        };
+        let envelope = Envelope::new(
+            Endpoint::Server,
+            Endpoint::Agent,
+            kinds::TRANSFER_UPLOAD_CHUNK,
+            &chunk,
+        );
+        state.send_envelope_to_agent(&agent_id, envelope).await?;
+        seq += 1;
+    }
+
+    let end = UploadEndRequest {
+        task_id: task_id.clone(),
+        transfer_id,
+    };
+    let envelope = Envelope::new(
+        Endpoint::Server,
+        Endpoint::Agent,
+        kinds::TRANSFER_UPLOAD_END,
+        &end,
+    );
+    state.send_envelope_to_agent(&agent_id, envelope).await?;
+    let status = state
+        .wait_for_task(&task_id, state.config().request_timeout * 3)
+        .await?;
+    Ok(Json(status))
+}
+
+pub async fn zip_path(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(mut payload): Json<ZipRequest>,
+) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    if payload.task_id.is_empty() {
+        payload.task_id = Uuid::new_v4().to_string();
+    }
+    state
+        .seed_task(
+            &payload.task_id,
+            &agent_id,
+            kinds::FILE_ZIP_REQUEST,
+            Some(payload.target_path.clone()),
+        )
+        .await;
+    let _: FileOperationResponse = state
+        .send_request_typed(&agent_id, kinds::FILE_ZIP_REQUEST, &payload)
+        .await?;
+    Ok(Json(AcceptedTaskResponse {
+        task_id: payload.task_id,
+        status: "accepted".to_string(),
+    }))
+}
+
+pub async fn unzip_path(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(mut payload): Json<UnzipRequest>,
+) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    if payload.task_id.is_empty() {
+        payload.task_id = Uuid::new_v4().to_string();
+    }
+    state
+        .seed_task(
+            &payload.task_id,
+            &agent_id,
+            kinds::FILE_UNZIP_REQUEST,
+            Some(payload.target_dir.clone()),
+        )
+        .await;
+    let _: FileOperationResponse = state
+        .send_request_typed(&agent_id, kinds::FILE_UNZIP_REQUEST, &payload)
+        .await?;
+    Ok(Json(AcceptedTaskResponse {
+        task_id: payload.task_id,
+        status: "accepted".to_string(),
+    }))
+}
+
+pub async fn agent_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_agent_socket(state, socket))
+}
+
+pub async fn client_event_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_client_socket(state, socket))
+}
+
+async fn handle_agent_socket(state: AppState, socket: WebSocket) {
+    let (mut sender, mut receiver) = socket.split();
+    let (outbound_tx, mut outbound_rx) = tokio::sync::mpsc::unbounded_channel::<Envelope>();
+    let writer = tokio::spawn(async move {
+        while let Some(envelope) = outbound_rx.recv().await {
+            match serde_json::to_string(&envelope) {
+                Ok(message) => {
+                    if sender.send(Message::Text(message.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut connected_agent_id: Option<String> = None;
+    while let Some(next) = receiver.next().await {
+        match next {
+            Ok(Message::Text(text)) => {
+                if let Ok(envelope) = serde_json::from_str::<Envelope>(&text) {
+                    if let Ok(agent_id) = state.handle_agent_envelope(envelope, outbound_tx.clone()).await
+                    {
+                        if agent_id.is_some() {
+                            connected_agent_id = agent_id;
+                        }
+                    }
+                }
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+
+    writer.abort();
+    if let Some(agent_id) = connected_agent_id {
+        state.unregister_agent(&agent_id).await;
+    }
+}
+
+async fn handle_client_socket(state: AppState, socket: WebSocket) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut events = state.subscribe_events();
+
+    let reader = tokio::spawn(async move {
+        while let Some(message) = receiver.next().await {
+            match message {
+                Ok(Message::Close(_)) | Err(_) => break,
+                _ => {}
+            }
+        }
+    });
+
+    while let Ok(event) = events.recv().await {
+        if let Ok(text) = serde_json::to_string(&event) {
+            if sender.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    }
+
+    reader.abort();
+}

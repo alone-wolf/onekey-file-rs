@@ -1,0 +1,9 @@
+/target
+/.idea
+/.DS_Store
+*.log
+tmp/
+docs_plan/
+onekey-tasks.yaml
+.onekey-run
+logs
