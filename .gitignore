@@ -7,3 +7,5 @@ docs_plan/
 onekey-tasks.yaml
 .onekey-run
 logs
+TODO
+task_history.jsonl
