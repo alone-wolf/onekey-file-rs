@@ -1,12 +1,21 @@
 use tokio::sync::watch;
-use tracing_subscriber::EnvFilter;
+use tracing::info;
 
 #[tokio::main]
 async fn main() -> onekey_files_common::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .with_target(false)
-        .init();
+    let log_format = onekey_files_common::logging::init_tracing().map_err(|error| {
+        onekey_files_common::ApiError::new(
+            onekey_files_common::ErrorCode::InternalError,
+            error.to_string(),
+        )
+    })?;
+    info!(
+        component = "agent",
+        event = "agent.startup",
+        outcome = "started",
+        log_format = ?log_format,
+        "agent process starting"
+    );
 
     let config = onekey_files_agent::config::AgentConfig::from_env();
     let runtime = onekey_files_agent::runtime::AgentRuntime::new(config);

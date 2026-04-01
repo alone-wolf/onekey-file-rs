@@ -24,6 +24,18 @@
   - 基于基础功能规划的 Web 信息架构、交互设计与前端落地建议。
 - `05_web_navigation_history.md`
   - Web 目录导航与浏览器前进/后退绑定设计，仅纳入 `agent + path`，不纳入 `showHidden` 等显示偏好。
+- `06_web_path_bar_interaction.md`
+  - Web 统一路径栏双态交互设计，把面包屑导航与路径编辑收敛到同一组件，并保持与既有导航历史模型兼容。
+- `07_single_user_agent_auth.md`
+  - 二期安全专项设计，定义单用户登录、agent 配对授权、会话校验、令牌生命周期与三端改造边界。
+- `08_web_file_list_icon_system.md`
+  - `Files` 列表图标体系设计，收敛目录图标、文件类别图标、映射优先级、视觉约束与前端集成方式。
+- `09_hash_async_task.md`
+  - 文件 hash 异步任务化设计，将大文件 hash 计算从同步接口改为任务执行，并统一任务结果回传模型。
+- `10_server_task_history_jsonl.md`
+  - Server 任务历史持久化设计，使用 JSONL 追加日志保存任务快照，并在启动时恢复任务历史。
+- `10_logging_standardization.md`
+  - `agent` / `server` 标准化日志设计，定义事件命名、字段规范、日志级别、敏感信息约束和分阶段落地方案。
 
 ## 关键设计结论
 
@@ -65,3 +77,9 @@
 3. `03_milestones.md`
 4. `04_web_basic_features.md`
 5. `05_web_navigation_history.md`
+6. `06_web_path_bar_interaction.md`
+7. `07_single_user_agent_auth.md`
+8. `08_web_file_list_icon_system.md`
+9. `09_hash_async_task.md`
+10. `10_server_task_history_jsonl.md`
+10. `10_logging_standardization.md`

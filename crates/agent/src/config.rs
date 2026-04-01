@@ -6,6 +6,7 @@ use crate::path_guard::normalize_path_lossy;
 pub struct AgentConfig {
     pub server_url: String,
     pub agent_id: String,
+    pub agent_token: Option<String>,
     pub display_name: String,
     pub hostname: String,
     pub os: String,
@@ -35,6 +36,9 @@ impl AgentConfig {
             server_url: env::var("ONEKEY_AGENT_SERVER_URL")
                 .unwrap_or_else(|_| "ws://127.0.0.1:8080/ws/agent".to_string()),
             agent_id: env::var("ONEKEY_AGENT_ID").unwrap_or_else(|_| "agent-dev-001".to_string()),
+            agent_token: env::var("ONEKEY_AGENT_TOKEN")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
             display_name: env::var("ONEKEY_AGENT_DISPLAY_NAME")
                 .unwrap_or_else(|_| "Local Agent".to_string()),
             hostname: env::var("ONEKEY_AGENT_HOSTNAME")

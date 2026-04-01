@@ -1,30 +1,32 @@
-use std::io;
+use std::{io, time::Instant};
 
-use base64::Engine as _;
 use axum::{
+    Json,
     body::Body,
     extract::{
+        Extension, Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
     },
-    http::{header, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},
-    Json,
 };
+use base64::Engine as _;
 use futures::{SinkExt, StreamExt};
 use onekey_files_common::{
-    kinds, ApiError, DeleteRequest, DownloadAcceptResponse, DownloadStartRequest, Endpoint,
-    Envelope, ErrorCode, FileListRequest, FileListResponse, FileOperationResponse,
-    FileStatRequest, FileStatResponse, MkdirRequest, MoveRequest, RenameRequest, TaskSummary,
-    TaskStatusPayload, TransferChunk, UnzipRequest, UploadEndRequest, UploadStartRequest,
-    ZipRequest,
+    ApiError, CurrentUser, DeleteRequest, DownloadAcceptResponse, DownloadStartRequest, Endpoint,
+    Envelope, ErrorCode, EventAuthMessage, FileListRequest, FileListResponse,
+    FileOperationResponse, FileStatRequest, FileStatResponse, HashRequest, LoginResponse,
+    MkdirRequest, MoveRequest, RenameRequest, TaskStatusPayload, TaskSummary, TransferChunk,
+    UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest, kinds,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio_stream::wrappers::ReceiverStream;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::{
+    auth::{self, AuthenticatedUser},
     event::{AcceptedTaskResponse, TaskListResponse},
     state::AppState,
 };
@@ -41,8 +43,17 @@ impl From<ApiError> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match self.0.code {
+            ErrorCode::Unauthorized
+            | ErrorCode::InvalidToken
+            | ErrorCode::TokenExpired
+            | ErrorCode::AgentUnauthorized => StatusCode::UNAUTHORIZED,
+            ErrorCode::InvalidConfiguration => StatusCode::INTERNAL_SERVER_ERROR,
             ErrorCode::AgentOffline => StatusCode::BAD_GATEWAY,
-            ErrorCode::InvalidPath | ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidPath
+            | ErrorCode::InvalidRequest
+            | ErrorCode::NotADirectory
+            | ErrorCode::NotAFile
+            | ErrorCode::UnsupportedOperation => StatusCode::BAD_REQUEST,
             ErrorCode::FileNotFound => StatusCode::NOT_FOUND,
             ErrorCode::PermissionDenied => StatusCode::FORBIDDEN,
             ErrorCode::AlreadyExists => StatusCode::CONFLICT,
@@ -63,13 +74,63 @@ pub async fn healthz() -> Json<serde_json::Value> {
     Json(serde_json::json!({"ok": true, "time": OffsetDateTime::now_utc()}))
 }
 
+pub async fn auth_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<LoginResponse>, AppError> {
+    let response = auth::login_with_basic_headers(&state, &headers).await?;
+    Ok(Json(response))
+}
+
+pub async fn auth_me(
+    State(state): State<AppState>,
+    user: Option<Extension<AuthenticatedUser>>,
+) -> Result<Json<CurrentUser>, AppError> {
+    if !state.web_auth_enabled() {
+        return Ok(Json(CurrentUser {
+            username: "anonymous".to_string(),
+        }));
+    }
+    let Some(Extension(user)) = user else {
+        return Err(ApiError::new(ErrorCode::Unauthorized, "authentication required").into());
+    };
+    Ok(Json(CurrentUser {
+        username: user.username,
+    }))
+}
+
+pub async fn auth_logout(
+    State(state): State<AppState>,
+    user: Option<Extension<AuthenticatedUser>>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    if !state.web_auth_enabled() {
+        return Ok(Json(serde_json::json!({ "ok": true })));
+    }
+    let Some(Extension(user)) = user else {
+        return Err(ApiError::new(ErrorCode::Unauthorized, "authentication required").into());
+    };
+    let _ = state.revoke_active_session(&user.jti).await;
+    info!(
+        component = "server",
+        event = "web.logout",
+        outcome = "completed",
+        username = %user.username,
+        jti = %user.jti,
+        "web logout completed"
+    );
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub async fn index() -> Html<&'static str> {
     Html(include_str!("../../../web/static/index.html"))
 }
 
 pub async fn app_js() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
         include_str!("../../../web/static/app.js"),
     )
 }
@@ -81,7 +142,9 @@ pub async fn style_css() -> impl IntoResponse {
     )
 }
 
-pub async fn list_agents(State(state): State<AppState>) -> Json<Vec<onekey_files_common::AgentNode>> {
+pub async fn list_agents(
+    State(state): State<AppState>,
+) -> Json<Vec<onekey_files_common::AgentNode>> {
     Json(state.list_agents().await)
 }
 
@@ -107,10 +170,28 @@ pub async fn list_files(
     Path(agent_id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> Result<Json<FileListResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_LIST_REQUEST,
+        agent_id = %agent_id,
+        path = %query.path,
+        "handling file list request"
+    );
     let payload = FileListRequest { path: query.path };
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_LIST_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_LIST_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
 }
 
@@ -119,10 +200,28 @@ pub async fn stat_file(
     Path(agent_id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> Result<Json<FileStatResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_STAT_REQUEST,
+        agent_id = %agent_id,
+        path = %query.path,
+        "handling file stat request"
+    );
     let payload = FileStatRequest { path: query.path };
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_STAT_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_STAT_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
 }
 
@@ -131,9 +230,27 @@ pub async fn mkdir(
     Path(agent_id): Path<String>,
     Json(payload): Json<MkdirRequest>,
 ) -> Result<Json<FileOperationResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_MKDIR_REQUEST,
+        agent_id = %agent_id,
+        path = %payload.path,
+        "handling mkdir request"
+    );
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_MKDIR_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_MKDIR_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
 }
 
@@ -142,9 +259,27 @@ pub async fn rename(
     Path(agent_id): Path<String>,
     Json(payload): Json<RenameRequest>,
 ) -> Result<Json<FileOperationResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_RENAME_REQUEST,
+        agent_id = %agent_id,
+        path = %payload.path,
+        "handling rename request"
+    );
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_RENAME_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_RENAME_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
 }
 
@@ -153,9 +288,27 @@ pub async fn move_path(
     Path(agent_id): Path<String>,
     Json(payload): Json<MoveRequest>,
 ) -> Result<Json<FileOperationResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_MOVE_REQUEST,
+        agent_id = %agent_id,
+        path = %payload.src_path,
+        "handling move request"
+    );
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_MOVE_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_MOVE_REQUEST,
+        &agent_id,
+        Some(&payload.src_path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
 }
 
@@ -164,10 +317,86 @@ pub async fn delete_path(
     Path(agent_id): Path<String>,
     Json(payload): Json<DeleteRequest>,
 ) -> Result<Json<FileOperationResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_DELETE_REQUEST,
+        agent_id = %agent_id,
+        path = %payload.path,
+        "handling delete request"
+    );
     let response = state
         .send_request_typed(&agent_id, kinds::FILE_DELETE_REQUEST, &payload)
-        .await?;
+        .await;
+    log_api_result(
+        kinds::FILE_DELETE_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
     Ok(Json(response))
+}
+
+pub async fn hash_file(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(mut payload): Json<HashRequest>,
+) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    let started_at = Instant::now();
+    if payload.task_id.is_empty() {
+        payload.task_id = Uuid::new_v4().to_string();
+    }
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_HASH_REQUEST,
+        agent_id = %agent_id,
+        task_id = %payload.task_id,
+        path = %payload.path,
+        "handling hash request"
+    );
+    state
+        .seed_task(
+            &payload.task_id,
+            &agent_id,
+            kinds::FILE_HASH_REQUEST,
+            Some(payload.path.clone()),
+        )
+        .await;
+    if let Err(error) = state
+        .send_request_typed::<_, FileOperationResponse>(
+            &agent_id,
+            kinds::FILE_HASH_REQUEST,
+            &payload,
+        )
+        .await
+    {
+        state.fail_task(&payload.task_id, error.clone()).await;
+        log_api_result(
+            kinds::FILE_HASH_REQUEST,
+            &agent_id,
+            Some(&payload.path),
+            started_at,
+            Some(&error),
+        );
+        return Err(error.into());
+    }
+    log_api_result(
+        kinds::FILE_HASH_REQUEST,
+        &agent_id,
+        Some(&payload.path),
+        started_at,
+        None,
+    );
+    Ok(Json(AcceptedTaskResponse {
+        task_id: payload.task_id,
+        status: "accepted".to_string(),
+    }))
 }
 
 pub async fn download_file(
@@ -193,6 +422,16 @@ async fn stream_file_response(
     seed_task: bool,
     attachment: bool,
 ) -> Result<Response, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::TRANSFER_DOWNLOAD_START,
+        agent_id = %agent_id,
+        path = %path,
+        "handling file stream request"
+    );
     let task_id = Uuid::new_v4().to_string();
     let transfer_id = Uuid::new_v4().to_string();
     if seed_task {
@@ -224,13 +463,19 @@ async fn stream_file_response(
         Ok(payload) => payload,
         Err(error) => {
             state.remove_download_stream(&transfer_id).await;
+            log_api_result(
+                kinds::TRANSFER_DOWNLOAD_START,
+                &agent_id,
+                Some(&request.path),
+                started_at,
+                Some(&error),
+            );
             return Err(error.into());
         }
     };
 
-    let stream = ReceiverStream::new(rx).map(|item| {
-        item.map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))
-    });
+    let stream = ReceiverStream::new(rx)
+        .map(|item| item.map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string())));
 
     let mut response = Body::from_stream(stream).into_response();
     response.headers_mut().insert(
@@ -249,7 +494,15 @@ async fn stream_file_response(
     };
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition).unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    log_api_result(
+        kinds::TRANSFER_DOWNLOAD_START,
+        &agent_id,
+        Some(&request.path),
+        started_at,
+        None,
     );
     Ok(response)
 }
@@ -260,6 +513,16 @@ pub async fn upload_file(
     Query(query): Query<PathQuery>,
     body: Body,
 ) -> Result<Json<TaskStatusPayload>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::TRANSFER_UPLOAD_START,
+        agent_id = %agent_id,
+        path = %query.path,
+        "handling upload request"
+    );
     let task_id = Uuid::new_v4().to_string();
     let transfer_id = Uuid::new_v4().to_string();
     state
@@ -277,14 +540,25 @@ pub async fn upload_file(
         path: query.path,
         overwrite: true,
     };
-    let _accepted: FileOperationResponse = state
+    let accepted: Result<FileOperationResponse, ApiError> = state
         .send_request_typed(&agent_id, kinds::TRANSFER_UPLOAD_START, &start)
-        .await?;
+        .await;
+    if let Err(error) = accepted {
+        log_api_result(
+            kinds::TRANSFER_UPLOAD_START,
+            &agent_id,
+            Some(&start.path),
+            started_at,
+            Some(&error),
+        );
+        return Err(error.into());
+    }
 
     let mut body_stream = body.into_data_stream();
     let mut seq = 0_u64;
     while let Some(next) = body_stream.next().await {
-        let bytes = next.map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+        let bytes =
+            next.map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
         let chunk = TransferChunk {
             transfer_id: transfer_id.clone(),
             seq,
@@ -315,6 +589,13 @@ pub async fn upload_file(
     let status = state
         .wait_for_task(&task_id, state.config().request_timeout * 3)
         .await?;
+    log_api_result(
+        kinds::TRANSFER_UPLOAD_START,
+        &agent_id,
+        Some(&start.path),
+        started_at,
+        None,
+    );
     Ok(Json(status))
 }
 
@@ -323,9 +604,20 @@ pub async fn zip_path(
     Path(agent_id): Path<String>,
     Json(mut payload): Json<ZipRequest>,
 ) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    let started_at = Instant::now();
     if payload.task_id.is_empty() {
         payload.task_id = Uuid::new_v4().to_string();
     }
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_ZIP_REQUEST,
+        agent_id = %agent_id,
+        task_id = %payload.task_id,
+        path = %payload.target_path,
+        "handling zip request"
+    );
     state
         .seed_task(
             &payload.task_id,
@@ -334,9 +626,31 @@ pub async fn zip_path(
             Some(payload.target_path.clone()),
         )
         .await;
-    let _: FileOperationResponse = state
-        .send_request_typed(&agent_id, kinds::FILE_ZIP_REQUEST, &payload)
-        .await?;
+    if let Err(error) = state
+        .send_request_typed::<_, FileOperationResponse>(
+            &agent_id,
+            kinds::FILE_ZIP_REQUEST,
+            &payload,
+        )
+        .await
+    {
+        state.fail_task(&payload.task_id, error.clone()).await;
+        log_api_result(
+            kinds::FILE_ZIP_REQUEST,
+            &agent_id,
+            Some(&payload.target_path),
+            started_at,
+            Some(&error),
+        );
+        return Err(error.into());
+    }
+    log_api_result(
+        kinds::FILE_ZIP_REQUEST,
+        &agent_id,
+        Some(&payload.target_path),
+        started_at,
+        None,
+    );
     Ok(Json(AcceptedTaskResponse {
         task_id: payload.task_id,
         status: "accepted".to_string(),
@@ -348,9 +662,20 @@ pub async fn unzip_path(
     Path(agent_id): Path<String>,
     Json(mut payload): Json<UnzipRequest>,
 ) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    let started_at = Instant::now();
     if payload.task_id.is_empty() {
         payload.task_id = Uuid::new_v4().to_string();
     }
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_UNZIP_REQUEST,
+        agent_id = %agent_id,
+        task_id = %payload.task_id,
+        path = %payload.target_dir,
+        "handling unzip request"
+    );
     state
         .seed_task(
             &payload.task_id,
@@ -359,19 +684,38 @@ pub async fn unzip_path(
             Some(payload.target_dir.clone()),
         )
         .await;
-    let _: FileOperationResponse = state
-        .send_request_typed(&agent_id, kinds::FILE_UNZIP_REQUEST, &payload)
-        .await?;
+    if let Err(error) = state
+        .send_request_typed::<_, FileOperationResponse>(
+            &agent_id,
+            kinds::FILE_UNZIP_REQUEST,
+            &payload,
+        )
+        .await
+    {
+        state.fail_task(&payload.task_id, error.clone()).await;
+        log_api_result(
+            kinds::FILE_UNZIP_REQUEST,
+            &agent_id,
+            Some(&payload.target_dir),
+            started_at,
+            Some(&error),
+        );
+        return Err(error.into());
+    }
+    log_api_result(
+        kinds::FILE_UNZIP_REQUEST,
+        &agent_id,
+        Some(&payload.target_dir),
+        started_at,
+        None,
+    );
     Ok(Json(AcceptedTaskResponse {
         task_id: payload.task_id,
         status: "accepted".to_string(),
     }))
 }
 
-pub async fn agent_ws(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+pub async fn agent_ws(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_agent_socket(state, socket))
 }
 
@@ -383,6 +727,12 @@ pub async fn client_event_ws(
 }
 
 async fn handle_agent_socket(state: AppState, socket: WebSocket) {
+    info!(
+        component = "server",
+        event = "agent_ws",
+        outcome = "connected",
+        "agent websocket connected"
+    );
     let (mut sender, mut receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = tokio::sync::mpsc::unbounded_channel::<Envelope>();
     let writer = tokio::spawn(async move {
@@ -403,7 +753,9 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
         match next {
             Ok(Message::Text(text)) => {
                 if let Ok(envelope) = serde_json::from_str::<Envelope>(&text) {
-                    if let Ok(agent_id) = state.handle_agent_envelope(envelope, outbound_tx.clone()).await
+                    if let Ok(agent_id) = state
+                        .handle_agent_envelope(envelope, outbound_tx.clone())
+                        .await
                     {
                         if agent_id.is_some() {
                             connected_agent_id = agent_id;
@@ -420,12 +772,89 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     writer.abort();
     if let Some(agent_id) = connected_agent_id {
         state.unregister_agent(&agent_id).await;
+        info!(
+            component = "server",
+            event = "agent_ws",
+            outcome = "disconnected",
+            agent_id = %agent_id,
+            "agent websocket disconnected"
+        );
+    } else {
+        info!(
+            component = "server",
+            event = "agent_ws",
+            outcome = "disconnected",
+            "agent websocket disconnected before register"
+        );
     }
 }
 
 async fn handle_client_socket(state: AppState, socket: WebSocket) {
+    info!(
+        component = "server",
+        event = "events_ws",
+        outcome = "connected",
+        "events websocket connected"
+    );
     let (mut sender, mut receiver) = socket.split();
     let mut events = state.subscribe_events();
+    if state.web_auth_enabled() {
+        let auth_frame =
+            tokio::time::timeout(std::time::Duration::from_secs(5), receiver.next()).await;
+        let Some(Ok(Message::Text(text))) = auth_frame.ok().flatten() else {
+            warn!(
+                component = "server",
+                event = "events_ws",
+                outcome = "rejected",
+                error_code = ?ErrorCode::Unauthorized,
+                "events websocket missing auth frame"
+            );
+            let _ = sender.send(Message::Close(None)).await;
+            return;
+        };
+        let Ok(auth_message) = serde_json::from_str::<EventAuthMessage>(&text) else {
+            warn!(
+                component = "server",
+                event = "events_ws",
+                outcome = "rejected",
+                error_code = ?ErrorCode::InvalidRequest,
+                "events websocket auth frame is invalid"
+            );
+            let _ = sender.send(Message::Close(None)).await;
+            return;
+        };
+        if auth_message.message_type != "auth" {
+            warn!(
+                component = "server",
+                event = "events_ws",
+                outcome = "rejected",
+                error_code = ?ErrorCode::Unauthorized,
+                "events websocket auth frame type mismatch"
+            );
+            let _ = sender.send(Message::Close(None)).await;
+            return;
+        }
+        if auth::authenticate_bearer_token(&state, &auth_message.token)
+            .await
+            .is_err()
+        {
+            warn!(
+                component = "server",
+                event = "events_ws",
+                outcome = "rejected",
+                error_code = ?ErrorCode::InvalidToken,
+                "events websocket jwt rejected"
+            );
+            let _ = sender.send(Message::Close(None)).await;
+            return;
+        }
+        info!(
+            component = "server",
+            event = "events_ws",
+            outcome = "authenticated",
+            "events websocket authenticated"
+        );
+    }
 
     let reader = tokio::spawn(async move {
         while let Some(message) = receiver.next().await {
@@ -445,4 +874,43 @@ async fn handle_client_socket(state: AppState, socket: WebSocket) {
     }
 
     reader.abort();
+    info!(
+        component = "server",
+        event = "events_ws",
+        outcome = "disconnected",
+        "events websocket disconnected"
+    );
+}
+
+fn log_api_result(
+    kind: &str,
+    agent_id: &str,
+    path: Option<&str>,
+    started_at: Instant,
+    error: Option<&ApiError>,
+) {
+    match error {
+        Some(error) => warn!(
+            component = "server",
+            event = "api.request",
+            outcome = "failed",
+            kind = %kind,
+            agent_id = %agent_id,
+            path,
+            error_code = ?error.code,
+            error = %error,
+            duration_ms = started_at.elapsed().as_millis() as u64,
+            "api request failed"
+        ),
+        None => info!(
+            component = "server",
+            event = "api.request",
+            outcome = "completed",
+            kind = %kind,
+            agent_id = %agent_id,
+            path,
+            duration_ms = started_at.elapsed().as_millis() as u64,
+            "api request completed"
+        ),
+    }
 }

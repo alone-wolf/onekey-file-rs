@@ -6,6 +6,11 @@ use uuid::Uuid;
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     AgentOffline,
+    Unauthorized,
+    InvalidToken,
+    TokenExpired,
+    AgentUnauthorized,
+    InvalidConfiguration,
     InvalidPath,
     FileNotFound,
     PermissionDenied,

@@ -7,7 +7,168 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <main class="app-shell">
+  <svg class="icon-sprite" aria-hidden="true">
+    <symbol id="icon-up" viewBox="0 0 24 24">
+      <path d="M12 19V5"></path>
+      <path d="M6 11l6-6 6 6"></path>
+    </symbol>
+    <symbol id="icon-preview" viewBox="0 0 24 24">
+      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </symbol>
+    <symbol id="icon-hash" viewBox="0 0 24 24">
+      <path d="M9 3 7 21"></path>
+      <path d="M17 3 15 21"></path>
+      <path d="M4 9h18"></path>
+      <path d="M3 15h18"></path>
+    </symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24">
+      <path d="M12 4v11"></path>
+      <path d="M7 10.5 12 15.5l5-5"></path>
+      <path d="M5 19h14"></path>
+    </symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24">
+      <path d="M12 20V9"></path>
+      <path d="M7 13.5 12 8.5l5 5"></path>
+      <path d="M5 5h14"></path>
+    </symbol>
+    <symbol id="icon-new-folder" viewBox="0 0 24 24">
+      <path d="M3 7.5h6l2 2H21v9.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+      <path d="M15 14h-4"></path>
+      <path d="M13 12v4"></path>
+    </symbol>
+    <symbol id="icon-rename" viewBox="0 0 24 24">
+      <path d="M4 20h4l10-10-4-4L4 16v4z"></path>
+      <path d="M12.5 7.5 16.5 11.5"></path>
+      <path d="M14 6l1.5-1.5a2.1 2.1 0 0 1 3 3L17 9"></path>
+    </symbol>
+    <symbol id="icon-move" viewBox="0 0 24 24">
+      <path d="M4 12h16"></path>
+      <path d="M14 6l6 6-6 6"></path>
+      <path d="M10 6 4 12l6 6"></path>
+    </symbol>
+    <symbol id="icon-delete" viewBox="0 0 24 24">
+      <path d="M5 7h14"></path>
+      <path d="M9 7V4h6v3"></path>
+      <path d="M8 7v11a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7"></path>
+      <path d="M10 11v5"></path>
+      <path d="M14 11v5"></path>
+    </symbol>
+    <symbol id="icon-zip" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="M11 8h2"></path>
+      <path d="M11 11h2"></path>
+      <path d="M11 14h2"></path>
+      <path d="M11 17h2"></path>
+    </symbol>
+    <symbol id="icon-unzip" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="M12 17V9"></path>
+      <path d="M8.5 12.5 12 9l3.5 3.5"></path>
+    </symbol>
+    <symbol id="icon-hidden" viewBox="0 0 24 24">
+      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M4 20 20 4"></path>
+    </symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24">
+      <path d="M4 20h4l10-10-4-4L4 16v4z"></path>
+      <path d="M12.5 7.5 16.5 11.5"></path>
+      <path d="M14 6l1.5-1.5a2.1 2.1 0 0 1 3 3L17 9"></path>
+    </symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24">
+      <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+      <path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"></path>
+    </symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24">
+      <path d="M23 4v6h-6"></path>
+      <path d="M1 20v-6h6"></path>
+      <path d="M3.5 9a9 9 0 0 1 14.1-3.4L23 10"></path>
+      <path d="M20.5 15a9 9 0 0 1-14.1 3.4L1 14"></path>
+    </symbol>
+    <symbol id="icon-file-folder" viewBox="0 0 24 24">
+      <path d="M3 7.5h6l2 2H21v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+    </symbol>
+    <symbol id="icon-file-generic" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+    </symbol>
+    <symbol id="icon-file-code" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="m10 11-2 2 2 2"></path>
+      <path d="m14 11 2 2-2 2"></path>
+    </symbol>
+    <symbol id="icon-file-text" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="M9 12h6"></path>
+      <path d="M9 15h6"></path>
+      <path d="M9 18h4"></path>
+    </symbol>
+    <symbol id="icon-file-archive" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="M11 9h2"></path>
+      <path d="M11 12h2"></path>
+      <path d="M11 15h2"></path>
+      <path d="M11 18h2"></path>
+    </symbol>
+    <symbol id="icon-file-image" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <circle cx="10" cy="12" r="1.5"></circle>
+      <path d="m8 18 3.5-3.5 2.5 2.5 2-2L19 18"></path>
+    </symbol>
+    <symbol id="icon-file-audio" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <path d="M10 16V11l5-1v5"></path>
+      <circle cx="10" cy="17" r="1"></circle>
+      <circle cx="15" cy="16" r="1"></circle>
+    </symbol>
+    <symbol id="icon-file-video" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <rect x="8.5" y="11" width="7" height="5" rx="1"></rect>
+      <path d="m11.5 12.2 2.8 1.3-2.8 1.3z"></path>
+    </symbol>
+    <symbol id="icon-file-document" viewBox="0 0 24 24">
+      <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+      <path d="M14 3v5h5"></path>
+      <rect x="9" y="11" width="6" height="7" rx="1"></rect>
+      <path d="M11 13h2"></path>
+      <path d="M11 15h2"></path>
+    </symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6"></path>
+    </symbol>
+  </svg>
+  <section id="authScreen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="eyebrow">Secure Access</div>
+      <h1>onekey files</h1>
+      <p class="muted auth-copy">
+        Sign in with the configured Web username and password. Successful login exchanges Basic Auth for an in-memory JWT session.
+      </p>
+      <form id="loginForm" class="auth-form">
+        <label class="auth-field">
+          <span>Username</span>
+          <input id="loginUsername" name="username" type="text" autocomplete="username" value="admin" required>
+        </label>
+        <label class="auth-field">
+          <span>Password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" value="change-me" required>
+        </label>
+        <button id="loginSubmitBtn" type="submit">Sign In</button>
+      </form>
+      <div id="loginStatus" class="auth-status hidden" role="alert" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <main id="appShell" class="app-shell hidden">
     <aside class="sidebar">
       <section class="panel brand-card">
         <div class="eyebrow">Remote File Workbench</div>
@@ -15,78 +176,188 @@
         <p class="muted">
           Agent-aware file manager with live task feedback.
         </p>
-        <div class="brand-actions">
-          <button id="refreshAgentsBtn" type="button">Refresh Agents</button>
-          <button id="refreshCurrentBtn" type="button" class="ghost-button">Refresh Folder</button>
+        <div id="sessionPanel" class="session-panel hidden">
+          <div class="session-copy">
+            <div id="sessionLabel" class="session-label">Signed in</div>
+            <div id="sessionValue" class="session-value"></div>
+          </div>
+          <button id="logoutBtn" type="button" class="ghost-button session-button">Logout</button>
         </div>
       </section>
 
-      <section class="panel sidebar-section">
-        <div class="section-header">
-          <h2>Agents</h2>
-          <span id="agentCount" class="section-meta">0</span>
+      <section id="agentsSection" class="panel sidebar-section">
+        <div
+          id="agentsHeader"
+          class="section-header sidebar-section-header"
+          role="button"
+          tabindex="0"
+          aria-expanded="true"
+          aria-label="Collapse agents panel"
+        >
+          <div class="section-title-group">
+            <h2>Agents</h2>
+            <span id="agentCount" class="section-meta">0 online</span>
+          </div>
+          <div class="section-header-actions">
+            <button
+              id="refreshAgentsBtn"
+              type="button"
+              class="ghost-button icon-button sidebar-action-button"
+              data-tooltip="Refresh Agents"
+              aria-label="Refresh agents"
+            >
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+            </button>
+          </div>
         </div>
-        <ul id="agentList" class="agent-list"></ul>
+        <div class="sidebar-section-body">
+          <ul id="agentList" class="agent-list"></ul>
+        </div>
       </section>
 
-      <section class="panel sidebar-section">
-        <div class="section-header">
-          <h2>Directory Tree</h2>
-          <span id="treeStatus" class="section-meta">Idle</span>
+      <section id="treeViewSection" class="panel sidebar-section">
+        <div
+          id="treeViewHeader"
+          class="section-header sidebar-section-header"
+          role="button"
+          tabindex="0"
+          aria-expanded="true"
+          aria-label="Collapse tree view panel"
+        >
+          <div class="section-title-group">
+            <h2>Tree View</h2>
+            <span id="treeViewStatus" class="section-meta hidden"></span>
+          </div>
+          <div class="section-header-actions">
+            <button
+              id="refreshCurrentBtn"
+              type="button"
+              class="ghost-button icon-button sidebar-action-button"
+              data-tooltip="Refresh Folder"
+              aria-label="Refresh current folder"
+            >
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+            </button>
+          </div>
         </div>
-        <div id="directoryTree" class="directory-tree"></div>
+        <div class="sidebar-section-body">
+          <div id="treeView" class="tree-view"></div>
+        </div>
       </section>
     </aside>
 
-    <section class="workspace">
-      <section class="panel topbar">
-        <div class="topbar-summary">
-          <div class="eyebrow">Current Agent</div>
-          <div id="selectedAgent" class="selected-agent">No agent selected</div>
-          <div id="currentPathLabel" class="muted">Path: -</div>
-        </div>
-        <div class="topbar-controls">
-          <label class="field-block">
-            <span>Current Path</span>
-            <div class="input-with-button">
-              <input id="pathInput" type="text" placeholder="Enter a path">
-              <button id="openPathBtn" type="button">Go</button>
-            </div>
-          </label>
-          <label class="field-block">
-            <span>Filter Current Directory</span>
-            <input id="filterInput" type="text" placeholder="Filter by name">
-          </label>
-        </div>
-      </section>
-
+    <section id="workspace" class="workspace">
       <section class="panel breadcrumb-bar">
-        <div id="breadcrumbs" class="breadcrumbs"></div>
-        <div id="selectionSummary" class="selection-summary muted">No selection</div>
+        <div class="pathbar-stack">
+          <div class="eyebrow">Current Path</div>
+          <div id="pathBar" class="pathbar" aria-label="Current path">
+            <button id="upBtn" type="button" class="ghost-button icon-button pathbar-action" data-tooltip="Up" aria-label="Up">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-up"></use></svg>
+            </button>
+            <div id="pathBarBody" class="pathbar-body"></div>
+            <div class="pathbar-actions">
+              <button
+                id="pathBarCopyBtn"
+                type="button"
+                class="ghost-button icon-button pathbar-action"
+                data-tooltip="Copy Path"
+                aria-label="Copy current path"
+              >
+                <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
+              </button>
+              <button
+                id="pathBarEditBtn"
+                type="button"
+                class="ghost-button icon-button pathbar-action"
+                data-tooltip="Edit Path"
+                aria-label="Edit current path"
+              >
+                <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-edit"></use></svg>
+              </button>
+            </div>
+            <label class="pathbar-filter" for="filterInput">
+              <input
+                id="filterInput"
+                type="text"
+                placeholder="Filter by name"
+                aria-label="Filter current directory"
+              >
+            </label>
+          </div>
+        <div
+            id="pathBarError"
+            class="pathbar-error hidden"
+            role="alert"
+            aria-live="polite"
+          ></div>
+        </div>
       </section>
 
       <section class="panel action-bar">
-        <div class="action-group">
-          <button id="upBtn" type="button" class="ghost-button">Up</button>
-          <button id="previewBtn" type="button" class="ghost-button">Preview</button>
-          <button id="downloadBtn" type="button" class="ghost-button">Download</button>
-          <button id="uploadBtn" type="button">Upload</button>
-          <input id="uploadInput" type="file" hidden>
+        <div class="action-cluster">
+          <div class="action-group">
+            <button id="showHiddenBtn" type="button" class="ghost-button icon-button" data-tooltip="Show Hidden" aria-label="Show Hidden">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-hidden"></use></svg>
+            </button>
+          </div>
         </div>
-        <div class="action-group">
-          <button id="mkdirBtn" type="button" class="ghost-button">New Folder</button>
-          <button id="renameBtn" type="button" class="ghost-button">Rename</button>
-          <button id="moveBtn" type="button" class="ghost-button">Move</button>
-          <button id="deleteBtn" type="button" class="danger-button">Delete</button>
+        <div class="action-cluster">
+          <div class="action-group">
+            <button id="previewBtn" type="button" class="ghost-button icon-button" data-tooltip="Preview" aria-label="Preview">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-preview"></use></svg>
+            </button>
+            <button id="hashBtn" type="button" class="ghost-button icon-button" data-tooltip="Hash" aria-label="Hash">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-hash"></use></svg>
+            </button>
+          </div>
         </div>
-        <div class="action-group">
-          <button id="zipBtn" type="button" class="ghost-button">Zip</button>
-          <button id="unzipBtn" type="button" class="ghost-button">Unzip</button>
-          <button id="showHiddenBtn" type="button" class="ghost-button">Show Hidden</button>
+        <div class="action-cluster">
+          <div class="action-group">
+            <button id="downloadBtn" type="button" class="ghost-button icon-button" data-tooltip="Download" aria-label="Download">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+            </button>
+            <button id="uploadBtn" type="button" class="icon-button" data-tooltip="Upload" aria-label="Upload">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+            </button>
+            <input id="uploadInput" type="file" hidden>
+          </div>
+        </div>
+        <div class="action-cluster">
+          <div class="action-group">
+            <button id="mkdirBtn" type="button" class="ghost-button icon-button" data-tooltip="New Folder" aria-label="New Folder">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-new-folder"></use></svg>
+            </button>
+            <button id="renameBtn" type="button" class="ghost-button icon-button" data-tooltip="Rename" aria-label="Rename">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-rename"></use></svg>
+            </button>
+            <button id="moveBtn" type="button" class="ghost-button icon-button" data-tooltip="Move" aria-label="Move">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-move"></use></svg>
+            </button>
+            <button id="deleteBtn" type="button" class="danger-button icon-button" data-tooltip="Delete" aria-label="Delete">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-delete"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="action-cluster">
+          <div class="action-group">
+            <button id="zipBtn" type="button" class="ghost-button icon-button" data-tooltip="Zip" aria-label="Zip">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-zip"></use></svg>
+            </button>
+            <button id="unzipBtn" type="button" class="ghost-button icon-button" data-tooltip="Unzip" aria-label="Unzip">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-unzip"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="action-cluster action-cluster-end">
+          <div class="action-group">
+            <button id="previewPaneToggleBtn" type="button" class="ghost-button icon-button" data-tooltip="Hide Preview Panel" aria-label="Hide Preview Panel">
+              <svg class="toolbar-icon" aria-hidden="true"><use href="#icon-preview"></use></svg>
+            </button>
+          </div>
         </div>
       </section>
 
-      <section class="workspace-grid">
+      <section id="workspaceGrid" class="workspace-grid">
         <section class="panel file-pane">
           <div class="file-pane-header">
             <div>
@@ -94,7 +365,7 @@
               <p class="muted">Directories first, then files. Double-click to open.</p>
             </div>
             <div class="sort-meta">
-              <span id="fileCountMeta" class="muted">0 items</span>
+              <span id="fileCountMeta" class="muted">0 items • No selection</span>
             </div>
           </div>
           <div class="file-table-shell">
@@ -115,7 +386,7 @@
           </div>
         </section>
 
-        <aside class="panel preview-pane">
+        <aside id="previewPane" class="panel preview-pane">
           <div class="preview-header">
             <div>
               <h2>Preview</h2>
@@ -127,12 +398,23 @@
         </aside>
       </section>
 
-      <section class="panel task-panel">
-        <div class="section-header">
-          <h2>Tasks</h2>
-          <span id="taskCountMeta" class="section-meta">0</span>
+      <section id="taskPanel" class="panel task-panel">
+        <div
+          id="taskPanelHeader"
+          class="section-header sidebar-section-header"
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          aria-label="Expand tasks panel"
+        >
+          <div class="section-title-group">
+            <h2>Tasks</h2>
+            <span id="taskCountMeta" class="section-meta">0</span>
+          </div>
         </div>
-        <ul id="taskList" class="task-list"></ul>
+        <div class="sidebar-section-body">
+          <ul id="taskList" class="task-list"></ul>
+        </div>
       </section>
     </section>
   </main>
@@ -140,6 +422,7 @@
   <div id="toastStack" class="toast-stack"></div>
   <div id="contextMenu" class="context-menu hidden"></div>
   <div id="modalRoot" class="modal-root hidden"></div>
+  <div id="floatingTooltip" class="floating-tooltip hidden" aria-hidden="true"></div>
 
   <script type="module" src="/app.js"></script>
 </body>

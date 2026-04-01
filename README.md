@@ -11,6 +11,10 @@
 
 当前已实现：
 
+- Web `Basic Auth` 登录
+- JWT 鉴权与内存会话
+- 事件 WebSocket 首帧 JWT 鉴权
+- agent 静态 Bearer token 授权
 - agent 注册、心跳、断线重连
 - 浏览目录、查询文件元数据
 - `mkdir`
@@ -22,8 +26,6 @@
 - `zip`
 - `unzip`
 - 基础 Web 管理页面
-
-当前不包含认证与鉴权。不要直接长期暴露到公网。
 
 ## 仓库结构
 
@@ -67,6 +69,17 @@ Server 从环境变量读取配置。
 | `ONEKEY_REQUEST_TIMEOUT_SECS` | `10` | 普通请求超时时间 |
 | `ONEKEY_HEARTBEAT_TIMEOUT_SECS` | `10` | Agent 心跳超时时间 |
 | `ONEKEY_MAX_TRANSFER_CONCURRENCY` | `4` | 预留的最大传输并发数 |
+| `ONEKEY_WEB_USERNAME` | 空 | Web 单用户登录名；与 `ONEKEY_WEB_PASSWORD` 一起配置时开启 Web 登录 |
+| `ONEKEY_WEB_PASSWORD` | 空 | Web 单用户登录密码 |
+| `ONEKEY_JWT_EXPIRES_SECS` | `3600` | JWT 有效期，单位秒 |
+| `ONEKEY_AGENT_TOKENS_MAP` | 空 | Agent 授权映射，格式 `agent-a:token-a;agent-b:token-b` |
+
+说明：
+
+- `ONEKEY_WEB_USERNAME` 和 `ONEKEY_WEB_PASSWORD` 同时存在时，所有业务 API 与事件通道都要求 JWT。
+- `ONEKEY_AGENT_TOKENS_MAP` 非空时，agent 注册必须带 `ONEKEY_AGENT_TOKEN` 且与 `agent_id` 一一匹配。
+- JWT 签名密钥仅存在于 server 运行内存中，`server` 重启后旧 JWT 全部失效。
+- 如果不配置上述认证相关 env，当前仍保持兼容模式：Web API 不强制登录，agent 也不强制 token。
 
 ### Server 启动示例
 
@@ -84,6 +97,10 @@ ONEKEY_SERVER_LISTEN=127.0.0.1:8080 \
 ONEKEY_REQUEST_TIMEOUT_SECS=10 \
 ONEKEY_HEARTBEAT_TIMEOUT_SECS=10 \
 ONEKEY_MAX_TRANSFER_CONCURRENCY=4 \
+ONEKEY_WEB_USERNAME=admin \
+ONEKEY_WEB_PASSWORD=change-me \
+ONEKEY_JWT_EXPIRES_SECS=3600 \
+ONEKEY_AGENT_TOKENS_MAP=agent-local-01:agent-local-01-token \
 cargo run -p onekey-files-server
 ```
 
@@ -101,6 +118,7 @@ Agent 也从环境变量读取配置。
 | --- | --- | --- |
 | `ONEKEY_AGENT_SERVER_URL` | `ws://127.0.0.1:8080/ws/agent` | Server 的 agent WebSocket 地址 |
 | `ONEKEY_AGENT_ID` | `agent-dev-001` | Agent 唯一标识 |
+| `ONEKEY_AGENT_TOKEN` | 空 | Agent Bearer token；当 server 配置了 `ONEKEY_AGENT_TOKENS_MAP` 时必须提供 |
 | `ONEKEY_AGENT_DISPLAY_NAME` | `Local Agent` | Web 上显示的名称 |
 | `ONEKEY_AGENT_HOSTNAME` | 当前系统 `OS` 字符串 | Agent 主机名展示字段 |
 | `ONEKEY_AGENT_ROOT_DIRS` | 当前工作目录 | 允许暴露的根目录，多个目录使用英文逗号分隔 |
@@ -128,6 +146,7 @@ cargo run -p onekey-files-agent
 RUST_LOG=info \
 ONEKEY_AGENT_SERVER_URL=ws://127.0.0.1:8080/ws/agent \
 ONEKEY_AGENT_ID=agent-local-01 \
+ONEKEY_AGENT_TOKEN=agent-local-01-token \
 ONEKEY_AGENT_DISPLAY_NAME="Local Files" \
 ONEKEY_AGENT_ROOT_DIRS=/tmp/onekey-demo \
 ONEKEY_AGENT_HEARTBEAT_SECS=3 \
@@ -141,6 +160,7 @@ cargo run -p onekey-files-agent
 RUST_LOG=info \
 ONEKEY_AGENT_SERVER_URL=ws://127.0.0.1:8080/ws/agent \
 ONEKEY_AGENT_ID=agent-local-02 \
+ONEKEY_AGENT_TOKEN=agent-local-02-token \
 ONEKEY_AGENT_ROOT_DIRS=/tmp/onekey-demo,/tmp/onekey-share \
 cargo run -p onekey-files-agent
 ```
@@ -164,6 +184,10 @@ echo "notes" > /tmp/onekey-demo/docs/note.txt
 ```bash
 RUST_LOG=info \
 ONEKEY_SERVER_LISTEN=127.0.0.1:8080 \
+ONEKEY_WEB_USERNAME=admin \
+ONEKEY_WEB_PASSWORD=change-me \
+ONEKEY_JWT_EXPIRES_SECS=3600 \
+ONEKEY_AGENT_TOKENS_MAP=agent-local-01:agent-local-01-token \
 cargo run -p onekey-files-server
 ```
 
@@ -175,6 +199,7 @@ cargo run -p onekey-files-server
 RUST_LOG=info \
 ONEKEY_AGENT_SERVER_URL=ws://127.0.0.1:8080/ws/agent \
 ONEKEY_AGENT_ID=agent-local-01 \
+ONEKEY_AGENT_TOKEN=agent-local-01-token \
 ONEKEY_AGENT_DISPLAY_NAME="Local Demo Agent" \
 ONEKEY_AGENT_ROOT_DIRS=/tmp/onekey-demo \
 cargo run -p onekey-files-agent
@@ -188,7 +213,9 @@ cargo run -p onekey-files-agent
 http://127.0.0.1:8080/
 ```
 
-你应该能看到：
+如果配置了 `ONEKEY_WEB_USERNAME/ONEKEY_WEB_PASSWORD`，会先看到登录页。
+
+登录成功后你应该能看到：
 
 - agent 列表
 - 文件浏览页面
@@ -196,30 +223,80 @@ http://127.0.0.1:8080/
 - `zip`、`unzip`
 - 任务事件列表
 
+## 认证流程
+
+### Web 登录
+
+1. 浏览器或脚本调用 `POST /api/auth/login`
+2. 请求头使用 `Authorization: Basic base64(username:password)`
+3. server 返回 JWT
+4. 后续请求统一使用 `Authorization: Bearer <jwt>`
+5. 事件 WebSocket 建立后，首帧发送：
+
+```json
+{
+  "type": "auth",
+  "token": "<jwt>"
+}
+```
+
+### Agent 授权
+
+1. server 通过 `ONEKEY_AGENT_TOKENS_MAP` 维护 `agent_id -> token`
+2. agent 通过 `ONEKEY_AGENT_ID` 和 `ONEKEY_AGENT_TOKEN` 启动
+3. 注册时 server 校验映射命中后才允许上线
+
+### 认证示例
+
+登录并拿到 JWT：
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/auth/login \
+  -H "authorization: Basic $(printf 'admin:change-me' | base64)"
+```
+
+查询当前用户：
+
+```bash
+curl http://127.0.0.1:8080/api/auth/me \
+  -H "authorization: Bearer <jwt>"
+```
+
+登出：
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/auth/logout \
+  -H "authorization: Bearer <jwt>"
+```
+
 ## 常用 API
 
 ### 查询在线 agent
 
 ```bash
-curl http://127.0.0.1:8080/api/agents
+curl http://127.0.0.1:8080/api/agents \
+  -H "authorization: Bearer <jwt>"
 ```
 
 ### 列目录
 
 ```bash
-curl "http://127.0.0.1:8080/api/agents/agent-local-01/files?path=/tmp/onekey-demo"
+curl "http://127.0.0.1:8080/api/agents/agent-local-01/files?path=/tmp/onekey-demo" \
+  -H "authorization: Bearer <jwt>"
 ```
 
 ### 查询文件元数据
 
 ```bash
-curl "http://127.0.0.1:8080/api/agents/agent-local-01/file/stat?path=/tmp/onekey-demo/hello.txt"
+curl "http://127.0.0.1:8080/api/agents/agent-local-01/file/stat?path=/tmp/onekey-demo/hello.txt" \
+  -H "authorization: Bearer <jwt>"
 ```
 
 ### 创建目录
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/mkdir \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"path":"/tmp/onekey-demo/new-dir"}'
 ```
@@ -228,6 +305,7 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/mkdir \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/rename \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"path":"/tmp/onekey-demo/hello.txt","new_name":"hello-renamed.txt","overwrite":false}'
 ```
@@ -236,6 +314,7 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/rename \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/move \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"src_path":"/tmp/onekey-demo/hello-renamed.txt","dst_path":"/tmp/onekey-demo/docs/hello-renamed.txt","overwrite":false}'
 ```
@@ -244,6 +323,7 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/move \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/delete \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"path":"/tmp/onekey-demo/docs/hello-renamed.txt","recursive":false}'
 ```
@@ -252,6 +332,7 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/delete \
 
 ```bash
 curl -X POST "http://127.0.0.1:8080/api/agents/agent-local-01/file/upload?path=/tmp/onekey-demo/uploaded.txt" \
+  -H "authorization: Bearer <jwt>" \
   --data-binary @./Cargo.toml
 ```
 
@@ -259,6 +340,7 @@ curl -X POST "http://127.0.0.1:8080/api/agents/agent-local-01/file/upload?path=/
 
 ```bash
 curl "http://127.0.0.1:8080/api/agents/agent-local-01/file/download?path=/tmp/onekey-demo/uploaded.txt" \
+  -H "authorization: Bearer <jwt>" \
   -o downloaded.txt
 ```
 
@@ -266,6 +348,7 @@ curl "http://127.0.0.1:8080/api/agents/agent-local-01/file/download?path=/tmp/on
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/zip \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"task_id":"","source_paths":["/tmp/onekey-demo/docs"],"target_path":"/tmp/onekey-demo/archive.zip","overwrite":true}'
 ```
@@ -274,6 +357,7 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/zip \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/unzip \
+  -H "authorization: Bearer <jwt>" \
   -H "content-type: application/json" \
   -d '{"task_id":"","archive_path":"/tmp/onekey-demo/archive.zip","target_dir":"/tmp/onekey-demo/unzipped","overwrite":true}'
 ```
@@ -281,13 +365,17 @@ curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/unzip \
 ### 查看任务状态
 
 ```bash
-curl http://127.0.0.1:8080/api/tasks
-curl http://127.0.0.1:8080/api/tasks/<task_id>
+curl http://127.0.0.1:8080/api/tasks \
+  -H "authorization: Bearer <jwt>"
+curl http://127.0.0.1:8080/api/tasks/<task_id> \
+  -H "authorization: Bearer <jwt>"
 ```
 
 ## 日志
 
-server 和 agent 都使用 `tracing`，推荐启动时带上：
+server 和 agent 都使用 `tracing`，并支持统一日志格式切换。
+
+推荐的最小配置：
 
 ```bash
 RUST_LOG=info
@@ -299,13 +387,85 @@ RUST_LOG=info
 RUST_LOG=debug
 ```
 
+如果要切换成 JSON 日志输出，可以增加：
+
+```bash
+ONEKEY_LOG_FORMAT=json
+```
+
+可选值：
+
+- `text`
+- `json`
+
+当前默认值是 `text`。
+
+### 推荐调试组合
+
+本地终端排障：
+
+```bash
+RUST_LOG=info
+ONEKEY_LOG_FORMAT=text
+```
+
+更细粒度排障：
+
+```bash
+RUST_LOG=debug
+ONEKEY_LOG_FORMAT=text
+```
+
+日志采集或结构化输出：
+
+```bash
+RUST_LOG=info
+ONEKEY_LOG_FORMAT=json
+```
+
+### 当前日志覆盖范围
+
+当前已经覆盖：
+
+- agent 启动、连接、注册、重连
+- agent 文件操作开始/完成/失败
+- agent 上传下载、hash、zip、unzip 任务日志
+- server 启动、Web 鉴权、agent 接入、事件通道鉴权
+- server 关键 API 请求、任务播种、任务状态更新、请求转发
+
+### 敏感信息约束
+
+默认日志不会输出：
+
+- Web 密码
+- JWT 原文
+- agent token 原文
+- `ONEKEY_AGENT_TOKENS_MAP`
+- 文件内容和传输 chunk 内容
+
+### 最小验证步骤
+
+如果要人工确认日志工作正常，可以按下面步骤验证：
+
+1. 用 `RUST_LOG=info ONEKEY_LOG_FORMAT=text` 启动 server 和 agent
+2. 在 Web 中执行 `mkdir`、`rename`、`download`、`upload`
+3. 观察 agent 终端是否出现 `started/completed/failed` 风格日志
+4. 观察 server 终端是否能串联看到：
+   - `api.request`
+   - `agent.request`
+   - `task.seeded`
+   - `task.status`
+5. 切到 `ONEKEY_LOG_FORMAT=json` 重启，再确认输出为 JSON 行
+
 ## 当前限制
 
-- 没有认证与授权
 - 不支持断点续传
 - `zip/unzip` 仅支持 `zip`
 - Web 页面是基础管理界面，不是完整产品 UI
 - 任务状态目前以最小实现为主
+- Web 登录目前是单用户模型
+- 用户名密码与 agent token 当前仍通过 env 输入
+- server 重启会导致所有 JWT 失效，这是当前设计的一部分
 
 ## 设计与任务文档
 

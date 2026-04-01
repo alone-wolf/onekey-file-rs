@@ -22,6 +22,8 @@ pub mod kinds {
     pub const FILE_MOVE_RESPONSE: &str = "file.move.response";
     pub const FILE_DELETE_REQUEST: &str = "file.delete.request";
     pub const FILE_DELETE_RESPONSE: &str = "file.delete.response";
+    pub const FILE_HASH_REQUEST: &str = "file.hash.request";
+    pub const FILE_HASH_RESPONSE: &str = "file.hash.response";
     pub const TRANSFER_DOWNLOAD_START: &str = "transfer.download.start";
     pub const TRANSFER_DOWNLOAD_ACCEPT: &str = "transfer.download.accept";
     pub const TRANSFER_DOWNLOAD_CHUNK: &str = "transfer.download.chunk";

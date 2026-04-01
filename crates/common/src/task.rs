@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::{ApiError, FileEntry};
@@ -13,6 +14,14 @@ pub struct AgentRegisterPayload {
     pub version: String,
     pub capabilities: Vec<String>,
     pub root_dirs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AgentAuthPayload>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentAuthPayload {
+    pub scheme: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,9 +79,25 @@ pub struct DeleteRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HashRequest {
+    #[serde(default)]
+    pub task_id: String,
+    pub path: String,
+    pub algorithm: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileOperationResponse {
     pub path: Option<String>,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HashResponse {
+    pub path: String,
+    pub algorithm: String,
+    pub digest: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,6 +169,8 @@ pub struct TaskStatusPayload {
     pub path: Option<String>,
     pub message: Option<String>,
     pub error: Option<ApiError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
     pub updated_at: OffsetDateTime,
 }
 

@@ -1,18 +1,29 @@
 use std::{
+    fs::File,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
+use md5::Md5;
 use onekey_files_common::{
     ApiError, DeleteRequest, ErrorCode, FileEntry, FileEntryType, FileListRequest,
-    FileListResponse, FileOperationResponse, FileStatRequest, FileStatResponse, MkdirRequest,
-    MoveRequest, RenameRequest, Result,
+    FileListResponse, FileOperationResponse, FileStatRequest, FileStatResponse, HashRequest,
+    HashResponse, MkdirRequest, MoveRequest, RenameRequest, Result,
 };
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
 use time::OffsetDateTime;
 use tokio::fs;
 use walkdir::WalkDir;
 
 use crate::path_guard::{ensure_allowed_path, modified_at, parent_or_self};
+
+struct PreparedHashRequest {
+    path: PathBuf,
+    display_path: String,
+    algorithm: String,
+    size: u64,
+}
 
 pub async fn list_dir(roots: &[PathBuf], request: FileListRequest) -> Result<FileListResponse> {
     let path = ensure_allowed_path(&request.path, roots)?;
@@ -33,7 +44,9 @@ pub async fn list_dir(roots: &[PathBuf], request: FileListRequest) -> Result<Fil
 
     Ok(FileListResponse {
         path: path.to_string_lossy().to_string(),
-        parent_path: path.parent().map(|parent| parent.to_string_lossy().to_string()),
+        parent_path: path
+            .parent()
+            .map(|parent| parent.to_string_lossy().to_string()),
         entries: items,
         agent_time: OffsetDateTime::now_utc(),
     })
@@ -59,18 +72,25 @@ pub async fn rename(roots: &[PathBuf], request: RenameRequest) -> Result<FileOpe
     let path = ensure_allowed_path(&request.path, roots)?;
     let parent = parent_or_self(&path);
     let destination = parent.join(request.new_name);
-    move_impl(roots, MoveRequest {
-        src_path: path.to_string_lossy().to_string(),
-        dst_path: destination.to_string_lossy().to_string(),
-        overwrite: request.overwrite,
-    }).await
+    move_impl(
+        roots,
+        MoveRequest {
+            src_path: path.to_string_lossy().to_string(),
+            dst_path: destination.to_string_lossy().to_string(),
+            overwrite: request.overwrite,
+        },
+    )
+    .await
 }
 
 pub async fn move_path(roots: &[PathBuf], request: MoveRequest) -> Result<FileOperationResponse> {
     move_impl(roots, request).await
 }
 
-pub async fn delete_path(roots: &[PathBuf], request: DeleteRequest) -> Result<FileOperationResponse> {
+pub async fn delete_path(
+    roots: &[PathBuf],
+    request: DeleteRequest,
+) -> Result<FileOperationResponse> {
     let path = ensure_allowed_path(&request.path, roots)?;
     let metadata = fs::metadata(&path).await.map_err(map_io_error)?;
     if metadata.is_dir() {
@@ -89,6 +109,34 @@ pub async fn delete_path(roots: &[PathBuf], request: DeleteRequest) -> Result<Fi
     })
 }
 
+pub async fn hash_file_task(roots: &[PathBuf], request: HashRequest) -> Result<HashResponse> {
+    let prepared = prepare_hash_request(roots, &request).await?;
+    tokio::task::spawn_blocking(move || compute_hash_blocking(prepared))
+        .await
+        .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?
+}
+
+async fn prepare_hash_request(
+    roots: &[PathBuf],
+    request: &HashRequest,
+) -> Result<PreparedHashRequest> {
+    let path = ensure_allowed_path(&request.path, roots)?;
+    let metadata = fs::metadata(&path).await.map_err(map_io_error)?;
+    if !metadata.is_file() {
+        return Err(ApiError::new(
+            ErrorCode::NotAFile,
+            format!("not a file: {}", path.display()),
+        ));
+    }
+
+    Ok(PreparedHashRequest {
+        display_path: path.to_string_lossy().to_string(),
+        path,
+        algorithm: canonical_hash_algorithm(&request.algorithm)?.to_string(),
+        size: metadata.len(),
+    })
+}
+
 fn map_io_error(error: std::io::Error) -> ApiError {
     let code = match error.kind() {
         ErrorKind::NotFound => ErrorCode::FileNotFound,
@@ -97,6 +145,60 @@ fn map_io_error(error: std::io::Error) -> ApiError {
         _ => ErrorCode::InternalError,
     };
     ApiError::new(code, error.to_string())
+}
+
+fn compute_hash_blocking(request: PreparedHashRequest) -> Result<HashResponse> {
+    let digest = match request.algorithm.as_str() {
+        "md5" => hash_with_blocking::<Md5>(&request.path)?,
+        "sha1" => hash_with_blocking::<Sha1>(&request.path)?,
+        "sha256" => hash_with_blocking::<Sha256>(&request.path)?,
+        "sha512" => hash_with_blocking::<Sha512>(&request.path)?,
+        _ => {
+            return Err(ApiError::new(
+                ErrorCode::UnsupportedOperation,
+                format!("unsupported hash algorithm: {}", request.algorithm),
+            ));
+        }
+    };
+
+    Ok(HashResponse {
+        path: request.display_path,
+        algorithm: request.algorithm,
+        digest,
+        size: request.size,
+    })
+}
+
+fn hash_with_blocking<D>(path: &Path) -> Result<String>
+where
+    D: Digest + Default,
+{
+    let mut file = File::open(path).map_err(map_io_error)?;
+    let mut hasher = D::new();
+    let mut buffer = [0_u8; 16 * 1024];
+
+    loop {
+        let size = std::io::Read::read(&mut file, &mut buffer).map_err(map_io_error)?;
+        if size == 0 {
+            break;
+        }
+        hasher.update(&buffer[..size]);
+    }
+
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn canonical_hash_algorithm(algorithm: &str) -> Result<&'static str> {
+    match algorithm.trim().to_ascii_lowercase().as_str() {
+        "md5" => Ok("md5"),
+        "sha1" => Ok("sha1"),
+        "sha256" => Ok("sha256"),
+        "sha512" => Ok("sha512"),
+        _ => Err(ApiError::new(
+            ErrorCode::UnsupportedOperation,
+            format!("unsupported hash algorithm: {algorithm}"),
+        )),
+    }
 }
 
 async fn file_entry(path: PathBuf) -> Result<FileEntry> {
@@ -148,7 +250,9 @@ async fn move_impl(roots: &[PathBuf], request: MoveRequest) -> Result<FileOperat
 
     if request.overwrite && destination.exists() {
         if destination.is_dir() {
-            fs::remove_dir_all(&destination).await.map_err(map_io_error)?;
+            fs::remove_dir_all(&destination)
+                .await
+                .map_err(map_io_error)?;
         } else {
             fs::remove_file(&destination).await.map_err(map_io_error)?;
         }
@@ -173,22 +277,26 @@ async fn copy_and_remove(source: &Path, destination: &Path) -> Result<()> {
     tokio::task::spawn_blocking(move || -> Result<()> {
         if source.is_dir() {
             for entry in WalkDir::new(&source) {
-                let entry = entry.map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+                let entry = entry
+                    .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
                 let path = entry.path();
-                let relative = path.strip_prefix(&source).map_err(|error| {
-                    ApiError::new(ErrorCode::InternalError, error.to_string())
-                })?;
+                let relative = path
+                    .strip_prefix(&source)
+                    .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
                 let target = destination.join(relative);
                 if path.is_dir() {
-                    std::fs::create_dir_all(&target)
-                        .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+                    std::fs::create_dir_all(&target).map_err(|error| {
+                        ApiError::new(ErrorCode::InternalError, error.to_string())
+                    })?;
                 } else {
                     if let Some(parent) = target.parent() {
-                        std::fs::create_dir_all(parent)
-                            .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+                        std::fs::create_dir_all(parent).map_err(|error| {
+                            ApiError::new(ErrorCode::InternalError, error.to_string())
+                        })?;
                     }
-                    std::fs::copy(path, &target)
-                        .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+                    std::fs::copy(path, &target).map_err(|error| {
+                        ApiError::new(ErrorCode::InternalError, error.to_string())
+                    })?;
                 }
             }
             std::fs::remove_dir_all(&source)

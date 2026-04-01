@@ -1,20 +1,24 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
+use jsonwebtoken::{DecodingKey, EncodingKey};
 use onekey_files_common::{
-    kinds, AgentNode, AgentRegisterPayload, AgentStatus, ApiError, Endpoint, Envelope,
-    ErrorCode, TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TaskSummary,
-    TransferChunk,
+    AgentNode, AgentRegisterPayload, AgentStatus, ApiError, Endpoint, Envelope, ErrorCode,
+    TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TaskSummary, TransferChunk, kinds,
 };
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
-use tokio::sync::{broadcast, mpsc, oneshot, Mutex, RwLock};
-use tracing::{info, warn};
+use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use crate::{config::ServerConfig, event::ServerEvent};
+use crate::{
+    config::{AuthConfig, ServerConfig, WebAuthConfig},
+    event::ServerEvent,
+    task_history,
+};
 
 type PendingRequestMap = HashMap<Uuid, oneshot::Sender<Envelope>>;
 type DownloadStreamMap = HashMap<String, mpsc::Sender<std::result::Result<Bytes, ApiError>>>;
@@ -27,12 +31,34 @@ pub struct AppState {
 
 struct InnerState {
     config: ServerConfig,
+    auth: RuntimeAuthState,
     agents: RwLock<HashMap<String, AgentSession>>,
     pending_requests: Mutex<PendingRequestMap>,
     downloads: Mutex<DownloadStreamMap>,
     task_waiters: Mutex<TaskWaiterMap>,
     tasks: RwLock<HashMap<String, TaskSummary>>,
+    task_history: Option<TaskHistoryRuntime>,
     events: broadcast::Sender<ServerEvent>,
+}
+
+struct TaskHistoryRuntime {
+    path: PathBuf,
+    sender: std::sync::mpsc::Sender<TaskSummary>,
+}
+
+pub struct RuntimeAuthState {
+    jwt_encoding_key: EncodingKey,
+    jwt_decoding_key: DecodingKey,
+    active_sessions: RwLock<HashMap<String, ActiveJwtSession>>,
+    agent_tokens: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveJwtSession {
+    pub username: String,
+    pub issued_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
 }
 
 #[derive(Clone)]
@@ -43,15 +69,79 @@ pub struct AgentSession {
 
 impl AppState {
     pub fn new(config: ServerConfig) -> Self {
+        let restored_tasks = config
+            .task_history_path
+            .as_ref()
+            .and_then(|path| match task_history::load_task_history_map(path) {
+                Ok(tasks) => {
+                    info!(
+                        path = %path.display(),
+                        task_count = tasks.len(),
+                        "loaded task history"
+                    );
+                    Some(tasks)
+                }
+                Err(error) => {
+                    warn!(
+                        error = %error,
+                        path = %path.display(),
+                        "failed to load task history, continuing with empty history"
+                    );
+                    None
+                }
+            })
+            .unwrap_or_default();
+        let task_history = config
+            .task_history_path
+            .as_ref()
+            .and_then(|path| match task_history::spawn_task_history_writer(path.clone()) {
+                Ok(sender) => {
+                    info!(
+                        path = %path.display(),
+                        "task history writer started"
+                    );
+                    Some(TaskHistoryRuntime {
+                        path: path.clone(),
+                        sender,
+                    })
+                }
+                Err(error) => {
+                    warn!(
+                        error = %error,
+                        path = %path.display(),
+                        "failed to start task history writer, continuing without persistence"
+                    );
+                    None
+                }
+            });
         let (events, _) = broadcast::channel(256);
+        let auth = RuntimeAuthState::new(&config.auth);
+        info!(
+            component = "server",
+            event = "server.auth.mode",
+            outcome = "configured",
+            web_auth_enabled = config.auth.web_auth_enabled(),
+            jwt_expires_secs = config.auth.jwt_expires.as_secs(),
+            "server web auth mode configured"
+        );
+        info!(
+            component = "server",
+            event = "server.agent_auth.mode",
+            outcome = "configured",
+            agent_auth_enabled = config.auth.agent_auth_enabled(),
+            agent_token_count = config.auth.agent_tokens.len(),
+            "server agent auth mode configured"
+        );
         Self {
             inner: Arc::new(InnerState {
                 config,
+                auth,
                 agents: RwLock::new(HashMap::new()),
                 pending_requests: Mutex::new(HashMap::new()),
                 downloads: Mutex::new(HashMap::new()),
                 task_waiters: Mutex::new(HashMap::new()),
-                tasks: RwLock::new(HashMap::new()),
+                tasks: RwLock::new(restored_tasks),
+                task_history,
                 events,
             }),
         }
@@ -59,6 +149,78 @@ impl AppState {
 
     pub fn config(&self) -> &ServerConfig {
         &self.inner.config
+    }
+
+    pub fn auth_config(&self) -> &AuthConfig {
+        &self.inner.config.auth
+    }
+
+    pub fn web_auth_config(&self) -> Option<&WebAuthConfig> {
+        self.inner.config.auth.web.as_ref()
+    }
+
+    pub fn jwt_expires(&self) -> Duration {
+        self.inner.config.auth.jwt_expires
+    }
+
+    pub fn jwt_encoding_key(&self) -> &EncodingKey {
+        &self.inner.auth.jwt_encoding_key
+    }
+
+    pub fn jwt_decoding_key(&self) -> &DecodingKey {
+        &self.inner.auth.jwt_decoding_key
+    }
+
+    pub async fn insert_active_session(&self, jti: String, session: ActiveJwtSession) {
+        self.inner
+            .auth
+            .active_sessions
+            .write()
+            .await
+            .insert(jti, session);
+    }
+
+    pub async fn get_active_session(&self, jti: &str) -> Option<ActiveJwtSession> {
+        self.inner
+            .auth
+            .active_sessions
+            .read()
+            .await
+            .get(jti)
+            .cloned()
+    }
+
+    pub async fn touch_active_session(&self, jti: &str) {
+        if let Some(session) = self.inner.auth.active_sessions.write().await.get_mut(jti) {
+            session.last_seen_at = OffsetDateTime::now_utc();
+        }
+    }
+
+    pub async fn revoke_active_session(&self, jti: &str) -> bool {
+        self.inner
+            .auth
+            .active_sessions
+            .write()
+            .await
+            .remove(jti)
+            .is_some()
+    }
+
+    pub fn web_auth_enabled(&self) -> bool {
+        self.inner.config.auth.web_auth_enabled()
+    }
+
+    pub fn agent_auth_enabled(&self) -> bool {
+        self.inner.config.auth.agent_auth_enabled()
+    }
+
+    pub fn agent_token_matches(&self, agent_id: &str, token: &str) -> bool {
+        self.inner
+            .auth
+            .agent_tokens
+            .get(agent_id)
+            .map(|expected| expected == token)
+            .unwrap_or(false)
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<ServerEvent> {
@@ -121,7 +283,14 @@ impl AppState {
             },
         );
 
-        info!(agent_id = node.agent_id, "agent registered");
+        info!(
+            component = "server",
+            event = "agent.register",
+            outcome = "accepted",
+            agent_id = %node.agent_id,
+            root_dirs_count = node.root_dirs.len(),
+            "agent registered"
+        );
         self.broadcast_event(kinds::AGENT_STATUS_CHANGED, &node);
     }
 
@@ -129,7 +298,13 @@ impl AppState {
         if let Some(mut session) = self.inner.agents.write().await.remove(agent_id) {
             session.node.status = AgentStatus::Offline;
             session.node.last_seen_at = OffsetDateTime::now_utc();
-            info!(agent_id, "agent disconnected");
+            info!(
+                component = "server",
+                event = "agent.connection",
+                outcome = "disconnected",
+                agent_id = %agent_id,
+                "agent disconnected"
+            );
             self.broadcast_event(kinds::AGENT_STATUS_CHANGED, &session.node);
         }
     }
@@ -138,6 +313,13 @@ impl AppState {
         if let Some(session) = self.inner.agents.write().await.get_mut(agent_id) {
             session.node.status = AgentStatus::Online;
             session.node.last_seen_at = OffsetDateTime::now_utc();
+            debug!(
+                component = "server",
+                event = "agent.heartbeat",
+                outcome = "received",
+                agent_id = %agent_id,
+                "agent heartbeat received"
+            );
         }
     }
 
@@ -160,7 +342,13 @@ impl AppState {
         }
 
         for node in expired {
-            warn!(agent_id = node.agent_id, "agent heartbeat timed out");
+            warn!(
+                component = "server",
+                event = "agent.heartbeat",
+                outcome = "timeout",
+                agent_id = %node.agent_id,
+                "agent heartbeat timed out"
+            );
             self.broadcast_event(kinds::AGENT_STATUS_CHANGED, &node);
         }
     }
@@ -174,23 +362,44 @@ impl AppState {
         let sender = self.agent_sender(agent_id).await?;
         let request_id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
-        self.inner.pending_requests.lock().await.insert(request_id, tx);
+        self.inner
+            .pending_requests
+            .lock()
+            .await
+            .insert(request_id, tx);
 
-        let envelope = Envelope::request(
-            Endpoint::Server,
-            Endpoint::Agent,
-            request_id,
-            kind,
-            payload,
+        let envelope =
+            Envelope::request(Endpoint::Server, Endpoint::Agent, request_id, kind, payload);
+
+        info!(
+            component = "server",
+            event = "agent.request",
+            outcome = "forwarded",
+            agent_id = %agent_id,
+            kind = %kind,
+            request_id = %request_id,
+            "forwarding request to agent"
         );
 
         sender.send(envelope).map_err(|_| {
-            ApiError::new(ErrorCode::AgentOffline, "failed to dispatch request to agent")
-                .with_request_id(request_id)
+            ApiError::new(
+                ErrorCode::AgentOffline,
+                "failed to dispatch request to agent",
+            )
+            .with_request_id(request_id)
         })?;
 
         match tokio::time::timeout(self.inner.config.request_timeout, rx).await {
             Ok(Ok(response)) => {
+                info!(
+                    component = "server",
+                    event = "agent.response",
+                    outcome = "received",
+                    agent_id = %agent_id,
+                    kind = %response.kind,
+                    request_id = %request_id,
+                    "received response from agent"
+                );
                 if response.kind == kinds::TASK_ERROR {
                     let payload: TaskErrorPayload = response.decode().map_err(|error| {
                         ApiError::new(ErrorCode::InternalError, error.to_string())
@@ -208,6 +417,15 @@ impl AppState {
             .with_request_id(request_id)),
             Err(_) => {
                 self.inner.pending_requests.lock().await.remove(&request_id);
+                warn!(
+                    component = "server",
+                    event = "agent.request",
+                    outcome = "timeout",
+                    agent_id = %agent_id,
+                    kind = %kind,
+                    request_id = %request_id,
+                    "request to agent timed out"
+                );
                 Err(ApiError::new(ErrorCode::Timeout, "request timed out")
                     .with_request_id(request_id))
             }
@@ -231,6 +449,18 @@ impl AppState {
         agent_id: &str,
         envelope: Envelope,
     ) -> onekey_files_common::Result<()> {
+        info!(
+            component = "server",
+            event = "agent.envelope",
+            outcome = "forwarded",
+            agent_id = %agent_id,
+            kind = %envelope.kind,
+            transfer_id = envelope
+                .payload
+                .get("transfer_id")
+                .and_then(|value| value.as_str()),
+            "forwarding streaming envelope to agent"
+        );
         let sender = self.agent_sender(agent_id).await?;
         sender.send(envelope).map_err(|_| {
             ApiError::new(
@@ -245,12 +475,26 @@ impl AppState {
         transfer_id: impl Into<String>,
     ) -> mpsc::Receiver<std::result::Result<Bytes, ApiError>> {
         let transfer_id = transfer_id.into();
+        info!(
+            component = "server",
+            event = "transfer.stream",
+            outcome = "opened",
+            transfer_id = %transfer_id,
+            "registered download stream"
+        );
         let (tx, rx) = mpsc::channel(32);
         self.inner.downloads.lock().await.insert(transfer_id, tx);
         rx
     }
 
     pub async fn remove_download_stream(&self, transfer_id: &str) {
+        info!(
+            component = "server",
+            event = "transfer.stream",
+            outcome = "closed",
+            transfer_id = %transfer_id,
+            "removed download stream"
+        );
         self.inner.downloads.lock().await.remove(transfer_id);
     }
 
@@ -275,6 +519,7 @@ impl AppState {
                     path: existing.path,
                     message: existing.message,
                     error: None,
+                    result: existing.result,
                     updated_at: existing.updated_at,
                 });
             }
@@ -307,16 +552,84 @@ impl AppState {
     ) -> onekey_files_common::Result<Option<String>> {
         match envelope.kind.as_str() {
             kinds::AGENT_REGISTER => {
-                let payload: AgentRegisterPayload = envelope.decode().map_err(|error| {
-                    ApiError::new(ErrorCode::InvalidRequest, error.to_string())
-                })?;
+                let payload: AgentRegisterPayload = envelope
+                    .decode()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 let agent_id = payload.agent_id.clone();
+                info!(
+                    component = "server",
+                    event = "agent.register",
+                    outcome = "attempt",
+                    agent_id = %agent_id,
+                    token_present = payload.auth.is_some(),
+                    "processing agent register"
+                );
+                if self.agent_auth_enabled() {
+                    let auth = payload.auth.clone().ok_or_else(|| {
+                        ApiError::new(
+                            ErrorCode::AgentUnauthorized,
+                            "agent token is required for registration",
+                        )
+                    })?;
+                    if auth.scheme.to_ascii_lowercase() != "bearer" {
+                        let error = ApiError::new(
+                            ErrorCode::AgentUnauthorized,
+                            "unsupported agent auth scheme",
+                        );
+                        warn!(
+                            component = "server",
+                            event = "agent.register",
+                            outcome = "rejected",
+                            agent_id = %agent_id,
+                            error_code = ?error.code,
+                            "unsupported agent auth scheme"
+                        );
+                        let _ = outbound.send(Envelope::new(
+                            Endpoint::Server,
+                            Endpoint::Agent,
+                            kinds::SERVER_REGISTER_ACK,
+                            &serde_json::json!({
+                                "accepted": false,
+                                "error": {
+                                    "code": "agent_unauthorized",
+                                    "message": error.message,
+                                }
+                            }),
+                        ));
+                        return Err(error);
+                    }
+                    if !self.agent_token_matches(&agent_id, &auth.token) {
+                        let error =
+                            ApiError::new(ErrorCode::AgentUnauthorized, "agent token rejected");
+                        warn!(
+                            component = "server",
+                            event = "agent.register",
+                            outcome = "rejected",
+                            agent_id = %agent_id,
+                            error_code = ?error.code,
+                            "agent token rejected"
+                        );
+                        let _ = outbound.send(Envelope::new(
+                            Endpoint::Server,
+                            Endpoint::Agent,
+                            kinds::SERVER_REGISTER_ACK,
+                            &serde_json::json!({
+                                "accepted": false,
+                                "error": {
+                                    "code": "agent_unauthorized",
+                                    "message": error.message,
+                                }
+                            }),
+                        ));
+                        return Err(error);
+                    }
+                }
                 self.register_agent(payload, outbound.clone()).await;
                 let ack = Envelope::new(
                     Endpoint::Server,
                     Endpoint::Agent,
                     kinds::SERVER_REGISTER_ACK,
-                    &serde_json::json!({"ok": true}),
+                    &serde_json::json!({"accepted": true, "ok": true}),
                 );
                 outbound.send(ack).map_err(|_| {
                     ApiError::new(ErrorCode::AgentOffline, "failed to send register ack")
@@ -324,9 +637,9 @@ impl AppState {
                 Ok(Some(agent_id))
             }
             kinds::AGENT_HEARTBEAT => {
-                let payload = envelope.decode::<onekey_files_common::HeartbeatPayload>().map_err(
-                    |error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()),
-                )?;
+                let payload = envelope
+                    .decode::<onekey_files_common::HeartbeatPayload>()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 self.mark_heartbeat(&payload.agent_id).await;
                 let ack = Envelope::new(
                     Endpoint::Server,
@@ -340,22 +653,28 @@ impl AppState {
                 Ok(None)
             }
             kinds::TRANSFER_DOWNLOAD_CHUNK => {
-                let chunk: TransferChunk = envelope.decode().map_err(|error| {
-                    ApiError::new(ErrorCode::InvalidRequest, error.to_string())
-                })?;
+                let chunk: TransferChunk = envelope
+                    .decode()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 let data: Vec<u8> = STANDARD
                     .decode(chunk.data.as_bytes())
                     .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
-                if let Some(sender) = self.inner.downloads.lock().await.get(&chunk.transfer_id).cloned()
+                if let Some(sender) = self
+                    .inner
+                    .downloads
+                    .lock()
+                    .await
+                    .get(&chunk.transfer_id)
+                    .cloned()
                 {
                     let _ = sender.send(Ok(Bytes::from(data))).await;
                 }
                 Ok(None)
             }
             kinds::TRANSFER_DOWNLOAD_END => {
-                let payload: Value = envelope.decode().map_err(|error| {
-                    ApiError::new(ErrorCode::InvalidRequest, error.to_string())
-                })?;
+                let payload: Value = envelope
+                    .decode()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 if let Some(transfer_id) = payload.get("transfer_id").and_then(Value::as_str) {
                     self.remove_download_stream(transfer_id).await;
                 }
@@ -366,12 +685,17 @@ impl AppState {
                 Ok(None)
             }
             kinds::TASK_STATUS => {
-                let payload: TaskStatusPayload = envelope.decode().map_err(|error| {
-                    ApiError::new(ErrorCode::InvalidRequest, error.to_string())
-                })?;
+                let payload: TaskStatusPayload = envelope
+                    .decode()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 self.store_task_status(payload.clone()).await;
                 if payload.status.is_terminal() {
-                    if let Some(waiter) = self.inner.task_waiters.lock().await.remove(&payload.task_id)
+                    if let Some(waiter) = self
+                        .inner
+                        .task_waiters
+                        .lock()
+                        .await
+                        .remove(&payload.task_id)
                     {
                         let _ = waiter.send(payload.clone());
                     }
@@ -381,16 +705,17 @@ impl AppState {
             }
             kinds::TASK_ERROR => {
                 if let Some(request_id) = envelope.request_id {
-                    if let Some(waiter) = self.inner.pending_requests.lock().await.remove(&request_id)
+                    if let Some(waiter) =
+                        self.inner.pending_requests.lock().await.remove(&request_id)
                     {
                         let _ = waiter.send(envelope);
                         return Ok(None);
                     }
                 }
 
-                let payload: TaskErrorPayload = envelope.decode().map_err(|error| {
-                    ApiError::new(ErrorCode::InvalidRequest, error.to_string())
-                })?;
+                let payload: TaskErrorPayload = envelope
+                    .decode()
+                    .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
                 if let Some(task_id) = payload.task_id.clone() {
                     let status = TaskStatusPayload {
                         task_id: task_id.clone(),
@@ -399,6 +724,7 @@ impl AppState {
                         path: None,
                         message: Some(payload.error.message.clone()),
                         error: Some(payload.error.clone()),
+                        result: None,
                         updated_at: OffsetDateTime::now_utc(),
                     };
                     self.store_task_status(status.clone()).await;
@@ -411,7 +737,8 @@ impl AppState {
             }
             _ => {
                 if let Some(request_id) = envelope.request_id {
-                    if let Some(waiter) = self.inner.pending_requests.lock().await.remove(&request_id)
+                    if let Some(waiter) =
+                        self.inner.pending_requests.lock().await.remove(&request_id)
                     {
                         let _ = waiter.send(envelope);
                     }
@@ -422,6 +749,7 @@ impl AppState {
     }
 
     pub async fn seed_task(&self, task_id: &str, agent_id: &str, kind: &str, path: Option<String>) {
+        let log_path = path.clone();
         let summary = TaskSummary {
             task_id: task_id.to_string(),
             agent_id: agent_id.to_string(),
@@ -429,6 +757,7 @@ impl AppState {
             status: "accepted".to_string(),
             path,
             message: None,
+            result: None,
             updated_at: OffsetDateTime::now_utc(),
         };
         self.inner
@@ -436,12 +765,69 @@ impl AppState {
             .write()
             .await
             .insert(task_id.to_string(), summary.clone());
+        self.persist_task_summary(&summary);
+        info!(
+            component = "server",
+            event = "task.seeded",
+            outcome = "accepted",
+            task_id = %task_id,
+            agent_id = %agent_id,
+            kind = %kind,
+            path = log_path.as_deref(),
+            "task seeded"
+        );
         self.broadcast_event("task.seeded", &summary);
+    }
+
+    pub async fn fail_task(&self, task_id: &str, error: ApiError) {
+        let payload = TaskErrorPayload {
+            task_id: Some(task_id.to_string()),
+            error: error.clone(),
+        };
+        let status = TaskStatusPayload {
+            task_id: task_id.to_string(),
+            kind: "task.error".to_string(),
+            status: TaskStatusValue::Failed,
+            path: None,
+            message: Some(error.message.clone()),
+            error: Some(error),
+            result: None,
+            updated_at: OffsetDateTime::now_utc(),
+        };
+        self.store_task_status(status.clone()).await;
+        if let Some(waiter) = self.inner.task_waiters.lock().await.remove(task_id) {
+            let _ = waiter.send(status);
+        }
+        warn!(
+            component = "server",
+            event = "task.status",
+            outcome = "failed",
+            task_id = %task_id,
+            error_code = ?payload.error.code,
+            error = %payload.error,
+            "task failed"
+        );
+        self.broadcast_event(kinds::TASK_ERROR, &payload);
     }
 
     pub fn broadcast_event<T: Serialize>(&self, kind: &str, payload: &T) {
         if let Ok(value) = serde_json::to_value(payload) {
             let _ = self.inner.events.send(ServerEvent::new(kind, value));
+        }
+    }
+
+    fn persist_task_summary(&self, summary: &TaskSummary) {
+        let Some(task_history) = self.inner.task_history.as_ref() else {
+            return;
+        };
+
+        if let Err(error) = task_history.sender.send(summary.clone()) {
+            warn!(
+                error = %error,
+                path = %task_history.path.display(),
+                task_id = %summary.task_id,
+                "failed to persist task history snapshot"
+            );
         }
     }
 
@@ -470,13 +856,28 @@ impl AppState {
                 .clone()
                 .or_else(|| existing.as_ref().and_then(|item| item.path.clone())),
             message: payload.message.clone(),
+            result: payload
+                .result
+                .clone()
+                .or_else(|| existing.as_ref().and_then(|item| item.result.clone())),
             updated_at: payload.updated_at,
         };
         self.inner
             .tasks
             .write()
             .await
-            .insert(payload.task_id.clone(), summary);
+            .insert(payload.task_id.clone(), summary.clone());
+        self.persist_task_summary(&summary);
+        info!(
+            component = "server",
+            event = "task.status",
+            outcome = "updated",
+            task_id = %payload.task_id,
+            kind = %payload.kind,
+            path = payload.path.as_deref(),
+            status = ?payload.status,
+            "task status updated"
+        );
     }
 
     async fn agent_sender(
@@ -490,5 +891,137 @@ impl AppState {
             .get(agent_id)
             .map(|session| session.outbound.clone())
             .ok_or_else(|| ApiError::new(ErrorCode::AgentOffline, "target agent is offline"))
+    }
+}
+
+impl RuntimeAuthState {
+    fn new(config: &AuthConfig) -> Self {
+        let secret = generate_runtime_jwt_secret();
+        Self {
+            jwt_encoding_key: EncodingKey::from_secret(&secret),
+            jwt_decoding_key: DecodingKey::from_secret(&secret),
+            active_sessions: RwLock::new(HashMap::new()),
+            agent_tokens: config.agent_tokens.clone(),
+        }
+    }
+}
+
+fn generate_runtime_jwt_secret() -> Vec<u8> {
+    let mut secret = Vec::with_capacity(64);
+    for _ in 0..4 {
+        secret.extend_from_slice(Uuid::new_v4().as_bytes());
+    }
+    secret
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, time::Duration as StdDuration};
+
+    use onekey_files_common::{ErrorCode, TaskStatusPayload, TaskStatusValue};
+    use serde_json::json;
+    use tempfile::tempdir;
+    use time::OffsetDateTime;
+
+    use super::{AppState, ServerConfig, task_history};
+
+    fn history_config(path: std::path::PathBuf) -> ServerConfig {
+        let mut config = ServerConfig::default();
+        config.task_history_path = Some(path);
+        config
+    }
+
+    async fn wait_for_record_count(path: &std::path::Path, expected: usize) {
+        for _ in 0..40 {
+            let records = task_history::load_task_history(path).unwrap();
+            if records.len() >= expected {
+                return;
+            }
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        panic!(
+            "timed out waiting for task history records at {}",
+            path.display()
+        );
+    }
+
+    #[tokio::test]
+    async fn app_state_restores_tasks_from_history() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("task-history.jsonl");
+        let record = task_history::TaskHistoryRecord::from_task(onekey_files_common::TaskSummary {
+            task_id: "task-restored".to_string(),
+            agent_id: "agent-1".to_string(),
+            kind: "hash.compute".to_string(),
+            status: "completed".to_string(),
+            path: Some("/tmp/restored.bin".to_string()),
+            message: Some("done".to_string()),
+            result: Some(json!({"sha256": "restored"})),
+            updated_at: OffsetDateTime::from_unix_timestamp(10).unwrap(),
+        });
+        fs::write(&path, format!("{}\n", serde_json::to_string(&record).unwrap())).unwrap();
+
+        let state = AppState::new(history_config(path));
+
+        let restored = state.get_task("task-restored").await.unwrap();
+        assert_eq!(restored.status, "completed");
+        assert_eq!(restored.result, Some(json!({"sha256": "restored"})));
+
+        let tasks = state.list_tasks().await;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].task_id, "task-restored");
+    }
+
+    #[tokio::test]
+    async fn app_state_appends_seed_status_and_fail_records() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("task-history.jsonl");
+        let state = AppState::new(history_config(path.clone()));
+
+        state
+            .seed_task(
+                "task-hash",
+                "agent-1",
+                "hash.compute",
+                Some("/tmp/hash.bin".to_string()),
+            )
+            .await;
+        state
+            .store_task_status(TaskStatusPayload {
+                task_id: "task-hash".to_string(),
+                kind: "hash.compute".to_string(),
+                status: TaskStatusValue::Completed,
+                path: None,
+                message: Some("hash ready".to_string()),
+                error: None,
+                result: Some(json!({"sha256": "abc123"})),
+                updated_at: OffsetDateTime::from_unix_timestamp(20).unwrap(),
+            })
+            .await;
+        state.fail_task(
+            "task-failed",
+            onekey_files_common::ApiError::new(ErrorCode::InternalError, "dispatch failed"),
+        )
+        .await;
+
+        wait_for_record_count(&path, 3).await;
+
+        let records = task_history::load_task_history(&path).unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].task.task_id, "task-hash");
+        assert_eq!(records[0].task.status, "accepted");
+        assert_eq!(records[1].task.task_id, "task-hash");
+        assert_eq!(records[1].task.status, "completed");
+        assert_eq!(records[1].task.result, Some(json!({"sha256": "abc123"})));
+        assert_eq!(records[2].task.task_id, "task-failed");
+        assert_eq!(records[2].task.status, "failed");
+
+        let restored = task_history::load_task_history_map(&path).unwrap();
+        assert_eq!(restored.get("task-hash").unwrap().status, "completed");
+        assert_eq!(
+            restored.get("task-hash").unwrap().result,
+            Some(json!({"sha256": "abc123"}))
+        );
+        assert_eq!(restored.get("task-failed").unwrap().status, "failed");
     }
 }

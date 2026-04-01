@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use onekey_files_common::ErrorCode;
 use onekey_files_agent::path_guard::{ensure_allowed_path, normalize_path_lossy};
+use onekey_files_common::ErrorCode;
 
 #[test]
 fn normalize_relative_path_into_absolute_path() {

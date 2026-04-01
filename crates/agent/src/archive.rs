@@ -6,7 +6,7 @@ use std::{
 
 use onekey_files_common::{ApiError, ErrorCode, Result};
 use walkdir::WalkDir;
-use zip::{write::FileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::FileOptions};
 
 use crate::path_guard::{ensure_allowed_path, normalize_path_lossy};
 
@@ -35,14 +35,20 @@ pub fn zip_paths(
     for source in source_paths {
         let source = ensure_allowed_path(source, roots)?;
         if source.is_file() {
-            write_file_entry(&mut zip, &source, source.file_name().unwrap().to_string_lossy().as_ref(), options)?;
+            write_file_entry(
+                &mut zip,
+                &source,
+                source.file_name().unwrap().to_string_lossy().as_ref(),
+                options,
+            )?;
         } else if source.is_dir() {
             let base_name = source
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| "root".to_string());
             for entry in WalkDir::new(&source) {
-                let entry = entry.map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
+                let entry = entry
+                    .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?;
                 let path = entry.path();
                 let relative = path.strip_prefix(&source).map_err(io_error)?;
                 let name = if relative.as_os_str().is_empty() {

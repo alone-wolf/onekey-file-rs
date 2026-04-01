@@ -1,39 +1,67 @@
 use std::{io, net::SocketAddr};
 
 use axum::{
+    Router, middleware,
     routing::{get, post},
-    Router,
 };
 use tokio::{net::TcpListener, sync::watch};
 
-use crate::{
-    config::ServerConfig,
-    handlers,
-    state::AppState,
-};
+use crate::{auth_middleware, config::ServerConfig, handlers, state::AppState};
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/", get(handlers::index))
-        .route("/app.js", get(handlers::app_js))
-        .route("/style.css", get(handlers::style_css))
-        .route("/healthz", get(handlers::healthz))
-        .route("/ws/agent", get(handlers::agent_ws))
-        .route("/api/ws/events", get(handlers::client_event_ws))
+    let protected = Router::new()
+        .route("/api/auth/me", get(handlers::auth_me))
+        .route("/api/auth/logout", post(handlers::auth_logout))
         .route("/api/agents", get(handlers::list_agents))
         .route("/api/tasks", get(handlers::list_tasks))
         .route("/api/tasks/{task_id}", get(handlers::get_task))
         .route("/api/agents/{agent_id}/files", get(handlers::list_files))
         .route("/api/agents/{agent_id}/file/stat", get(handlers::stat_file))
-        .route("/api/agents/{agent_id}/file/content", get(handlers::file_content))
+        .route(
+            "/api/agents/{agent_id}/file/content",
+            get(handlers::file_content),
+        )
         .route("/api/agents/{agent_id}/file/mkdir", post(handlers::mkdir))
         .route("/api/agents/{agent_id}/file/rename", post(handlers::rename))
-        .route("/api/agents/{agent_id}/file/move", post(handlers::move_path))
-        .route("/api/agents/{agent_id}/file/delete", post(handlers::delete_path))
-        .route("/api/agents/{agent_id}/file/download", get(handlers::download_file))
-        .route("/api/agents/{agent_id}/file/upload", post(handlers::upload_file))
+        .route(
+            "/api/agents/{agent_id}/file/move",
+            post(handlers::move_path),
+        )
+        .route(
+            "/api/agents/{agent_id}/file/delete",
+            post(handlers::delete_path),
+        )
+        .route(
+            "/api/agents/{agent_id}/file/hash",
+            post(handlers::hash_file),
+        )
+        .route(
+            "/api/agents/{agent_id}/file/download",
+            get(handlers::download_file),
+        )
+        .route(
+            "/api/agents/{agent_id}/file/upload",
+            post(handlers::upload_file),
+        )
         .route("/api/agents/{agent_id}/file/zip", post(handlers::zip_path))
-        .route("/api/agents/{agent_id}/file/unzip", post(handlers::unzip_path))
+        .route(
+            "/api/agents/{agent_id}/file/unzip",
+            post(handlers::unzip_path),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware::require_jwt,
+        ));
+
+    Router::new()
+        .route("/", get(handlers::index))
+        .route("/app.js", get(handlers::app_js))
+        .route("/style.css", get(handlers::style_css))
+        .route("/healthz", get(handlers::healthz))
+        .route("/api/auth/login", post(handlers::auth_login))
+        .route("/ws/agent", get(handlers::agent_ws))
+        .route("/api/ws/events", get(handlers::client_event_ws))
+        .merge(protected)
         .with_state(state)
 }
 
