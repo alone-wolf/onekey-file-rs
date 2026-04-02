@@ -36,6 +36,10 @@
   - Server 任务历史持久化设计，使用 JSONL 追加日志保存任务快照，并在启动时恢复任务历史。
 - `10_logging_standardization.md`
   - `agent` / `server` 标准化日志设计，定义事件命名、字段规范、日志级别、敏感信息约束和分阶段落地方案。
+- `11_web_frontend_stack_migration.md`
+  - Web 前端技术栈迁移设计，将当前原生静态前端迁移到 `Node.js + TypeScript + Vue 3`，并以布局、样式、功能和交互与现版高度一致为核心目标。
+- `12_web_vue_gap_closing.md`
+  - Vue 版 Web 与旧版静态前端的差距收敛设计，聚焦剩余体验差距、优先级和验收标准。
 
 ## 关键设计结论
 
@@ -82,4 +86,6 @@
 8. `08_web_file_list_icon_system.md`
 9. `09_hash_async_task.md`
 10. `10_server_task_history_jsonl.md`
-10. `10_logging_standardization.md`
+11. `10_logging_standardization.md`
+12. `11_web_frontend_stack_migration.md`
+13. `12_web_vue_gap_closing.md`

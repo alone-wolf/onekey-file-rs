@@ -91,10 +91,8 @@ impl AppState {
                 }
             })
             .unwrap_or_default();
-        let task_history = config
-            .task_history_path
-            .as_ref()
-            .and_then(|path| match task_history::spawn_task_history_writer(path.clone()) {
+        let task_history = config.task_history_path.as_ref().and_then(|path| {
+            match task_history::spawn_task_history_writer(path.clone()) {
                 Ok(sender) => {
                     info!(
                         path = %path.display(),
@@ -113,7 +111,8 @@ impl AppState {
                     );
                     None
                 }
-            });
+            }
+        });
         let (events, _) = broadcast::channel(256);
         let auth = RuntimeAuthState::new(&config.auth);
         info!(
@@ -959,7 +958,11 @@ mod tests {
             result: Some(json!({"sha256": "restored"})),
             updated_at: OffsetDateTime::from_unix_timestamp(10).unwrap(),
         });
-        fs::write(&path, format!("{}\n", serde_json::to_string(&record).unwrap())).unwrap();
+        fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string(&record).unwrap()),
+        )
+        .unwrap();
 
         let state = AppState::new(history_config(path));
 
@@ -998,11 +1001,12 @@ mod tests {
                 updated_at: OffsetDateTime::from_unix_timestamp(20).unwrap(),
             })
             .await;
-        state.fail_task(
-            "task-failed",
-            onekey_files_common::ApiError::new(ErrorCode::InternalError, "dispatch failed"),
-        )
-        .await;
+        state
+            .fail_task(
+                "task-failed",
+                onekey_files_common::ApiError::new(ErrorCode::InternalError, "dispatch failed"),
+            )
+            .await;
 
         wait_for_record_count(&path, 3).await;
 

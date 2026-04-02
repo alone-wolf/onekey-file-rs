@@ -1,0 +1,20 @@
+:root {
+  color-scheme: light;
+  font-family:
+    "SF Pro Text",
+    "Segoe UI",
+    sans-serif;
+  --bg-canvas: #f3f5f9;
+  --bg-panel: rgba(255, 255, 255, 0.92);
+  --border-subtle: rgba(12, 23, 39, 0.08);
+  --text-primary: #162130;
+  --text-secondary: #5f6d7e;
+  --accent: #0b6cff;
+  --shadow-panel: 0 18px 44px rgba(17, 27, 46, 0.08);
+  --radius-lg: 22px;
+  --radius-md: 14px;
+  --space-3: 10px;
+  --space-4: 14px;
+  --space-6: 20px;
+  --space-8: 24px;
+}

@@ -62,6 +62,17 @@
 48. `48_server_task_history_restore.md`
 49. `49_server_task_history_append_integration.md`
 50. `50_server_task_history_tests_and_regression.md`
+51. `51_web_vue_workspace_and_toolchain.md`
+52. `52_web_vue_api_types_and_runtime_foundation.md`
+53. `53_web_vue_auth_bootstrap_and_app_shell.md`
+54. `54_web_vue_layout_tokens_and_panel_shell.md`
+55. `55_web_vue_read_only_browsing_flow.md`
+56. `56_web_vue_navigation_pathbar_and_history.md`
+57. `57_web_vue_file_actions_preview_and_context_menu.md`
+58. `58_web_vue_tasks_events_and_session_resilience.md`
+59. `59_web_vue_build_embed_and_runtime_switch.md`
+60. `60_web_vue_regression_validation_and_docs.md`
+61. `61_web_vue_gap_closing_task_pack.md`
 
 ## 任务分层
 
@@ -87,6 +98,10 @@
   - `agent` / `server` 标准化日志：事件模型、输出格式、操作日志、任务流转日志与敏感信息回归检查。
 - `T47-T50`
   - Server 任务历史 JSONL 持久化：配置、恢复、运行时追加与回归验证。
+- `T51-T60`
+  - Web 前端技术栈迁移：Vue3 + TS 工程骨架、API/状态层、页面壳体、浏览与操作迁移、构建接入以及与现版高一致性回归。
+- `T61-T66`
+  - Web Vue 差距收敛任务包：图标补齐、面板刷新入口恢复、预览开关、tooltip/toast、任务面板优化与视觉密度收口。
 
 ## 交付标准
 
@@ -114,5 +129,7 @@
 - [09_hash_async_task.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/09_hash_async_task.md)
 - [10_server_task_history_jsonl.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/10_server_task_history_jsonl.md)
 - [11_logging_standardization.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/11_logging_standardization.md)
+- [11_web_frontend_stack_migration.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/11_web_frontend_stack_migration.md)
+- [12_web_vue_gap_closing.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/12_web_vue_gap_closing.md)
 
 本目录关注“怎么做”，`docs_design` 关注“为什么这样设计”。

@@ -27,6 +27,13 @@
 - `unzip`
 - 基础 Web 管理页面
 
+当前 Web 技术栈状态：
+
+- 旧版原生静态前端仍保留在 `web/static/` 作为迁移基线
+- 新版 `Vue 3 + TypeScript + Vite` 前端位于 `web-ui/`
+- 默认构建产物输出到 `web/dist/`
+- `server` 当前默认以运行时静态托管方式提供 `web/dist/` 中的新前端页面
+
 ## 仓库结构
 
 ```text
@@ -58,6 +65,24 @@ cargo --version
 cargo check --workspace
 cargo test --workspace
 ```
+
+如果要构建新的 Web 前端产物：
+
+```bash
+cd web-ui
+npm install
+npm run build
+```
+
+构建完成后会生成：
+
+```text
+web/dist/index.html
+web/dist/app.js
+web/dist/style.css
+```
+
+这些文件会被 `server` 在运行时直接从 `web/dist/` 读取并对外提供。
 
 ## Server 配置
 
@@ -222,6 +247,34 @@ http://127.0.0.1:8080/
 - 上传、下载、`mkdir`、`rename`、`move`、`delete`
 - `zip`、`unzip`
 - 任务事件列表
+
+## Web 前端开发模式
+
+如果你要单独开发新的 Vue 前端：
+
+终端 A：
+
+```bash
+cargo run -p onekey-files-server
+```
+
+终端 B：
+
+```bash
+cd web-ui
+npm install
+npm run dev
+```
+
+默认情况下，`Vite` 开发服务器运行在：
+
+```text
+http://127.0.0.1:5173/
+```
+
+并会把 `/api`、`/ws`、`/healthz` 代理到本地 `server`。
+
+如果你使用 `onekey-tasks.yaml` 启动本地联调，`server` 在启动前会自动执行 `build-web`，先生成 `web/dist/`，再构建 Rust workspace。
 
 ## 认证流程
 

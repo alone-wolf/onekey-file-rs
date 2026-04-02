@@ -1,4 +1,6 @@
-use std::{collections::HashMap, env, net::SocketAddr, path::PathBuf, str::FromStr, time::Duration};
+use std::{
+    collections::HashMap, env, net::SocketAddr, path::PathBuf, str::FromStr, time::Duration,
+};
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {

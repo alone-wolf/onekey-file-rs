@@ -9,3 +9,6 @@ onekey-tasks.yaml
 logs
 TODO
 task_history.jsonl
+web-ui/node_modules/
+web-ui/dist/
+web/dist/

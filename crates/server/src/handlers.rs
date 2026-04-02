@@ -8,7 +8,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
 };
 use base64::Engine as _;
 use futures::{SinkExt, StreamExt};
@@ -119,27 +119,6 @@ pub async fn auth_logout(
         "web logout completed"
     );
     Ok(Json(serde_json::json!({ "ok": true })))
-}
-
-pub async fn index() -> Html<&'static str> {
-    Html(include_str!("../../../web/static/index.html"))
-}
-
-pub async fn app_js() -> impl IntoResponse {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        include_str!("../../../web/static/app.js"),
-    )
-}
-
-pub async fn style_css() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../../../web/static/style.css"),
-    )
 }
 
 pub async fn list_agents(

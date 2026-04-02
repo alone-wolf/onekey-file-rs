@@ -92,7 +92,9 @@ pub fn load_task_history(path: &Path) -> io::Result<Vec<TaskHistoryRecord>> {
         }
 
         match serde_json::from_str::<TaskHistoryRecord>(&line) {
-            Ok(record) if record.record_type == TASK_HISTORY_RECORD_TYPE_SNAPSHOT => records.push(record),
+            Ok(record) if record.record_type == TASK_HISTORY_RECORD_TYPE_SNAPSHOT => {
+                records.push(record)
+            }
             Ok(record) => {
                 warn!(
                     path = %path.display(),
@@ -221,7 +223,9 @@ mod tests {
         let path = dir.path().join("task-history.jsonl");
         let sender = spawn_task_history_writer(path.clone()).unwrap();
 
-        sender.send(sample_task("task-1", "accepted", None, 1)).unwrap();
+        sender
+            .send(sample_task("task-1", "accepted", None, 1))
+            .unwrap();
         sender
             .send(sample_task(
                 "task-1",
