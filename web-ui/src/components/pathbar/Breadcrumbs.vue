@@ -12,15 +12,19 @@ const emit = defineEmits<{
 
 <template>
   <div class="pathbar-track" @click="emit('edit')">
-    <button
-      v-for="crumb in breadcrumbs"
-      :key="crumb.path"
-      class="crumb-button"
-      :class="{ current: crumb.path === currentPath }"
-      type="button"
-      @click.stop="emit('navigate', crumb.path)"
-    >
-      {{ crumb.label }}
-    </button>
+    <div v-for="(crumb, index) in breadcrumbs" :key="crumb.path" class="breadcrumb">
+      <span v-if="crumb.path === currentPath" class="breadcrumb-current" aria-current="page">
+        {{ crumb.label }}
+      </span>
+      <button
+        v-else
+        class="text-button breadcrumb-button"
+        type="button"
+        @click.stop="emit('navigate', crumb.path)"
+      >
+        {{ crumb.label }}
+      </button>
+      <span v-if="index !== breadcrumbs.length - 1" class="crumb-separator">›</span>
+    </div>
   </div>
 </template>

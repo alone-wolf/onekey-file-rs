@@ -19,6 +19,8 @@ const state = reactive({
   filterQuery: "",
   showHidden: false,
   selectedPaths: [] as string[],
+  selectionAnchorPath: null as string | null,
+  selectionFocusPath: null as string | null,
   sortKey: "name" as SortKey,
   sortDirection: "asc" as SortDirection,
   loading: false,
@@ -33,6 +35,8 @@ function resetBrowseState(): void {
   state.directoryExpanded = new Set<string>();
   state.treeViewStatus = "";
   state.selectedPaths = [];
+  state.selectionAnchorPath = null;
+  state.selectionFocusPath = null;
   state.error = "";
 }
 
@@ -179,6 +183,8 @@ async function openPath(path: string) {
     state.entries = response.entries;
     state.directoryCache.set(response.path, response.entries || []);
     state.selectedPaths = [];
+    state.selectionAnchorPath = null;
+    state.selectionFocusPath = null;
     agents.rememberPath(agentId, response.path);
     await ensureTreePath(response.path);
     return response;
@@ -231,16 +237,43 @@ function toggleShowHidden(): void {
   state.showHidden = !state.showHidden;
 }
 
-function setSelectedPaths(paths: string[]): void {
+function setSelectedPaths(
+  paths: string[],
+  options: { anchorPath?: string | null; focusPath?: string | null } = {},
+): void {
   state.selectedPaths = paths;
+  if ("anchorPath" in options) {
+    state.selectionAnchorPath = options.anchorPath ?? null;
+  }
+  if ("focusPath" in options) {
+    state.selectionFocusPath = options.focusPath ?? null;
+  }
+}
+
+function selectSinglePath(path: string): void {
+  state.selectedPaths = [path];
+  state.selectionAnchorPath = path;
+  state.selectionFocusPath = path;
 }
 
 function togglePathSelection(path: string): void {
-  if (state.selectedPaths.includes(path)) {
-    state.selectedPaths = state.selectedPaths.filter((item) => item !== path);
-    return;
+  const next = new Set(state.selectedPaths);
+  if (next.has(path)) {
+    next.delete(path);
+  } else {
+    next.add(path);
   }
-  state.selectedPaths = [path];
+  state.selectedPaths = Array.from(next);
+  state.selectionAnchorPath = path;
+  state.selectionFocusPath = path;
+}
+
+function setSelectionAnchorPath(path: string | null): void {
+  state.selectionAnchorPath = path;
+}
+
+function setSelectionFocusPath(path: string | null): void {
+  state.selectionFocusPath = path;
 }
 
 function setSort(key: SortKey): void {
@@ -279,7 +312,10 @@ export function useFilesStore() {
     setFilterQuery,
     toggleShowHidden,
     setSelectedPaths,
+    selectSinglePath,
     togglePathSelection,
+    setSelectionAnchorPath,
+    setSelectionFocusPath,
     setSort,
   };
 }

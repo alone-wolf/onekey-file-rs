@@ -1,4 +1,15 @@
+import { type DateTimeFormatPreset, usePreferencesStore } from "@/stores/preferences";
+
 export type ApiDateValue = string | number[] | null | undefined;
+
+const DATE_TIME_FORMAT_PRESETS: DateTimeFormatPreset[] = [
+  "slash-datetime",
+  "en-short",
+  "iso-local",
+  "iso-utc",
+  "slash-date",
+  "time-only",
+];
 
 function dateFromOrdinalComponents(
   year: number,
@@ -70,13 +81,15 @@ export function parseApiDateValue(value: ApiDateValue): Date {
 
 export function formatApiDateValue(
   value: ApiDateValue,
-  locale = "en",
+  formatOrLocale?: DateTimeFormatPreset | string,
   options: Intl.DateTimeFormatOptions = {
     year: "numeric",
-    month: "short",
+    month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
   },
 ): string {
   if (!value) {
@@ -88,7 +101,73 @@ export function formatApiDateValue(
     return String(value);
   }
 
-  return new Intl.DateTimeFormat(locale, options).format(date);
+  if (isDateTimeFormatPreset(formatOrLocale)) {
+    return formatDateWithPreset(date, formatOrLocale);
+  }
+
+  if (typeof formatOrLocale === "string") {
+    return new Intl.DateTimeFormat(formatOrLocale, options).format(date);
+  }
+
+  return formatDateWithPreset(date, usePreferencesStore().dateTimeFormat.value);
+}
+
+function isDateTimeFormatPreset(value: unknown): value is DateTimeFormatPreset {
+  return typeof value === "string" && DATE_TIME_FORMAT_PRESETS.includes(value as DateTimeFormatPreset);
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function formatDateParts(date: Date, useUtc = false): {
+  year: number;
+  month: string;
+  day: string;
+  hour: string;
+  minute: string;
+  second: string;
+} {
+  const year = useUtc ? date.getUTCFullYear() : date.getFullYear();
+  const month = pad((useUtc ? date.getUTCMonth() : date.getMonth()) + 1);
+  const day = pad(useUtc ? date.getUTCDate() : date.getDate());
+  const hour = pad(useUtc ? date.getUTCHours() : date.getHours());
+  const minute = pad(useUtc ? date.getUTCMinutes() : date.getMinutes());
+  const second = pad(useUtc ? date.getUTCSeconds() : date.getSeconds());
+
+  return { year, month, day, hour, minute, second };
+}
+
+export function formatDateWithPreset(date: Date, preset: DateTimeFormatPreset): string {
+  if (preset === "en-short") {
+    return new Intl.DateTimeFormat("en", {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+  }
+
+  if (preset === "iso-utc") {
+    const parts = formatDateParts(date, true);
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`;
+  }
+
+  const parts = formatDateParts(date);
+
+  switch (preset) {
+    case "iso-local":
+      return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+    case "slash-date":
+      return `${parts.year}/${parts.month}/${parts.day}`;
+    case "time-only":
+      return `${parts.hour}:${parts.minute}:${parts.second}`;
+    case "slash-datetime":
+    default:
+      return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+  }
 }
 
 export function compareApiDateValues(left: ApiDateValue, right: ApiDateValue): number {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatApiDateValue } from "@/lib/datetime";
+import type { IsoDateTime } from "@/types/api";
 const props = defineProps<{
   task: {
     task_id: string;
@@ -9,7 +10,7 @@ const props = defineProps<{
     path: string | null;
     message: string | null;
     result?: unknown;
-    updated_at: string;
+    updated_at: IsoDateTime;
   };
   selected?: boolean;
 }>();
@@ -46,12 +47,7 @@ function summarizeResult(result: unknown): string {
 }
 
 function formatUpdatedAt(value: typeof props.task.updated_at): string {
-  return formatApiDateValue(value, "en", {
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatApiDateValue(value);
 }
 </script>
 

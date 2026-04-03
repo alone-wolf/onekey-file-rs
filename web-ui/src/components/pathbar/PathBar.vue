@@ -36,7 +36,7 @@ function handleBlur(): void {
       <div class="pathbar-shell" aria-label="Current path">
         <TooltipAnchor label="Up" :disabled="!files.parentPath.value || files.currentPath.value === '/'">
           <button
-            class="icon-button"
+            class="icon-button pathbar-action"
             type="button"
             aria-label="Up"
             :disabled="!files.parentPath.value || files.currentPath.value === '/'"
@@ -69,13 +69,13 @@ function handleBlur(): void {
 
         <div class="pathbar-inline-actions">
           <TooltipAnchor label="Copy">
-            <button class="icon-button" type="button" aria-label="Copy" @click="navigation.copyCurrentPath()">
+            <button class="icon-button pathbar-action" type="button" aria-label="Copy" @click="navigation.copyCurrentPath()">
               <ActionIcon name="copy" />
             </button>
           </TooltipAnchor>
           <TooltipAnchor label="Edit">
             <button
-              class="icon-button"
+              class="icon-button pathbar-action"
               type="button"
               aria-label="Edit"
               @click="navigation.enterPathBarEditMode()"
@@ -90,7 +90,6 @@ function handleBlur(): void {
           @update:model-value="files.setFilterQuery"
         />
       </div>
-      <p v-if="navigation.error.value" class="inline-error">{{ navigation.error.value }}</p>
     </div>
   </section>
 </template>

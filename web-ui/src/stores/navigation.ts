@@ -1,4 +1,5 @@
 import { computed, reactive, readonly, toRefs } from "vue";
+import { useUiStore } from "./ui";
 import { useAgentsStore } from "./agents";
 import { useFilesStore } from "./files";
 
@@ -25,6 +26,7 @@ interface NavigationActionOptions {
 
 const agents = useAgentsStore();
 const files = useFilesStore();
+const ui = useUiStore();
 
 const state = reactive({
   mode: "display" as "display" | "edit",
@@ -214,6 +216,9 @@ function syncCommittedPath(path: string): void {
 
 function setPathBarError(message: string): void {
   state.error = message;
+  if (message) {
+    ui.pushToast(message, "error", 3600);
+  }
 }
 
 async function selectAgent(agentId: string, options: NavigationActionOptions = {}) {

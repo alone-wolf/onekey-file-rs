@@ -47,7 +47,7 @@ async function handleSubmit(): Promise<void> {
         {{ auth.authError.value }}
       </p>
 
-      <button class="primary-button" :disabled="auth.loginPending.value" type="submit">
+      <button class="button button--primary" :disabled="auth.loginPending.value" type="submit">
         {{ auth.loginPending.value ? "Signing In..." : "Sign In" }}
       </button>
     </form>

@@ -2,7 +2,9 @@ use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Once, time
 
 use futures::{SinkExt, StreamExt};
 use onekey_files_agent::{config::AgentConfig, runtime::AgentRuntime};
-use onekey_files_common::{AgentNode, CurrentUser, ErrorCode, LoginResponse};
+use onekey_files_common::{
+    AgentNode, AppConfigResponse, CurrentUser, ErrorCode, LoginResponse,
+};
 use onekey_files_server::{
     app,
     config::{AuthConfig, ServerConfig, WebAuthConfig},
@@ -394,6 +396,19 @@ async fn web_auth_login_me_logout_and_api_protection() {
         .await
         .expect("me json");
     assert_eq!(me.username, "admin");
+
+    let app_config = client
+        .get(format!("{base}/api/app/config"))
+        .bearer_auth(&login.token)
+        .send()
+        .await
+        .expect("app config")
+        .error_for_status()
+        .expect("app config ok")
+        .json::<AppConfigResponse>()
+        .await
+        .expect("app config json");
+    assert_eq!(app_config.auth.session_expires_in, 3600);
 
     let agents = client
         .get(format!("{base}/api/agents"))

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import type { IsoDateTime } from "@/types/api";
 import TaskRow from "./TaskRow.vue";
 
 const props = defineProps<{
@@ -11,7 +12,7 @@ const props = defineProps<{
     path: string | null;
     message: string | null;
     result?: unknown;
-    updated_at: string;
+    updated_at: IsoDateTime;
   }>;
   selectedTaskId?: string | null;
 }>();

@@ -5,7 +5,7 @@ pub mod model;
 pub mod protocol;
 pub mod task;
 
-pub use auth::{CurrentUser, EventAuthMessage, LoginResponse};
+pub use auth::{AppAuthConfig, AppConfigResponse, CurrentUser, EventAuthMessage, LoginResponse};
 pub use error::{ApiError, ErrorCode, Result};
 pub use model::{
     AgentNode, AgentStatus, Endpoint, FileEntry, FileEntryType, FileTask, TaskSummary,

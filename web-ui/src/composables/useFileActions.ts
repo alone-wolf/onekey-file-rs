@@ -1,4 +1,4 @@
-import { computed, reactive } from "vue";
+import { computed, reactive, watch } from "vue";
 import type { FileEntry } from "@/types/api";
 import {
   downloadFileResponse,
@@ -70,6 +70,11 @@ const PREVIEWABLE_TEXT_EXTENSIONS = new Set([
 ]);
 
 const PREVIEWABLE_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]);
+const HASH_ALGORITHM_OPTIONS = [
+  { label: "SHA-256", value: "sha256" },
+  { label: "SHA-1", value: "sha1" },
+  { label: "MD5", value: "md5" },
+] as const;
 
 const previewState = reactive({
   entry: null as FileEntry | null,
@@ -134,11 +139,36 @@ const navigation = useNavigationStore();
 const ui = useUiStore();
 
 const selectedEntries = computed(() => {
-  const selected = new Set(files.selectedPaths.value);
-  return files.state.entries.filter((entry) => selected.has(entry.path));
+  const byPath = new Map(files.state.entries.map((entry) => [entry.path, entry]));
+  return files.selectedPaths.value
+    .map((path) => byPath.get(path))
+    .filter((entry): entry is FileEntry => Boolean(entry));
 });
 
 const selectedEntry = computed(() => selectedEntries.value[0] ?? null);
+
+function resetPreviewState(entry: FileEntry | null): void {
+  cleanupPreviewAsset();
+  previewState.entry = entry;
+  previewState.loading = false;
+  previewState.kind = null;
+  previewState.text = "";
+  previewState.error = "";
+}
+
+function syncPreviewSelection(): void {
+  const single = selectedEntries.value.length === 1 ? selectedEntry.value : null;
+  if (!single || previewState.entry?.path !== single.path) {
+    resetPreviewState(single);
+  }
+}
+
+watch(
+  () => files.selectedPaths.value,
+  () => {
+    syncPreviewSelection();
+  },
+);
 
 async function refreshCurrentDirectory(): Promise<void> {
   if (!files.currentPath.value) {
@@ -182,26 +212,29 @@ async function downloadSelection(): Promise<void> {
 }
 
 async function openPreview(entry: FileEntry): Promise<void> {
+  if (!isPreviewableText(entry) && !isPreviewableImage(entry)) {
+    return;
+  }
+
   const agentId = ensureAgentId();
-  ui.setPreviewPanelVisible(true);
+  cleanupPreviewAsset();
   previewState.loading = true;
   previewState.error = "";
   previewState.entry = entry;
   previewState.kind = null;
   previewState.text = "";
-  cleanupPreviewAsset();
 
   try {
-    if (isPreviewableText(entry)) {
-      previewState.kind = "text";
-      previewState.text = await readFileContent(agentId, entry.path);
-      return;
-    }
-
     if (isPreviewableImage(entry)) {
       previewState.kind = "image";
       const { blob } = await readFileBlob(agentId, entry.path);
       previewState.imageUrl = URL.createObjectURL(blob);
+      return;
+    }
+
+    if (isPreviewableText(entry)) {
+      previewState.kind = "text";
+      previewState.text = await readFileContent(agentId, entry.path);
       return;
     }
 
@@ -334,12 +367,12 @@ async function hashSelection(): Promise<void> {
   const agentId = ensureAgentId();
   const algorithm =
     (
-      await ui.openPromptDialog({
+      await ui.openSelectDialog({
         title: "Calculate Hash",
         message: `Choose the hash algorithm for ${entry.name}.`,
         initialValue: "sha256",
-        placeholder: "sha256",
         confirmLabel: "Start",
+        options: [...HASH_ALGORITHM_OPTIONS],
       })
     )?.trim() || "sha256";
   const accepted = await hashFile(agentId, {
@@ -446,8 +479,23 @@ function openContextActionsFor(
       key: "hash",
       label: "Hash",
       run: async () => {
-        files.setSelectedPaths([entry.path]);
-        await hashSelection();
+        const agentId = ensureAgentId();
+        const algorithm =
+          (
+            await ui.openSelectDialog({
+              title: "Calculate Hash",
+              message: `Choose the hash algorithm for ${entry.name}.`,
+              initialValue: "sha256",
+              confirmLabel: "Start",
+              options: [...HASH_ALGORITHM_OPTIONS],
+            })
+          )?.trim() || "sha256";
+        const accepted = await hashFile(agentId, {
+          path: entry.path,
+          algorithm,
+          task_id: "",
+        });
+        ui.setNotice(`Hash task accepted: ${accepted.task_id}`, "success");
       },
     });
     actions.push({
@@ -460,44 +508,29 @@ function openContextActionsFor(
   actions.push({
     key: "rename",
     label: "Rename",
-    run: async () => {
-      files.setSelectedPaths([entry.path]);
-      await renameSelection();
-    },
+    run: renameSelection,
   });
   actions.push({
     key: "move",
     label: "Move",
-    run: async () => {
-      files.setSelectedPaths([entry.path]);
-      await moveSelection();
-    },
+    run: moveSelection,
   });
   actions.push({
     key: "delete",
     label: "Delete",
-    run: async () => {
-      files.setSelectedPaths([entry.path]);
-      await deleteSelection();
-    },
+    run: deleteSelection,
   });
   actions.push({
     key: "zip",
     label: "Zip",
-    run: async () => {
-      files.setSelectedPaths([entry.path]);
-      await zipSelection();
-    },
+    run: zipSelection,
   });
 
   if (isZipArchive(entry)) {
     actions.push({
       key: "unzip",
       label: "Unzip",
-      run: async () => {
-        files.setSelectedPaths([entry.path]);
-        await unzipSelection();
-      },
+      run: unzipSelection,
     });
   }
 
@@ -509,6 +542,8 @@ export function useFileActions() {
     previewState,
     selectedEntry,
     selectedEntries,
+    isPreviewable: (entry: FileEntry | null | undefined) =>
+      Boolean(entry && (isPreviewableText(entry) || isPreviewableImage(entry))),
     canPreview: computed(() => {
       const entry = selectedEntry.value;
       return Boolean(entry && (isPreviewableText(entry) || isPreviewableImage(entry)));
@@ -535,6 +570,6 @@ export function useFileActions() {
     unzipSelection,
     uploadIntoCurrentDirectory,
     openContextActionsFor,
-    clearPreview: cleanupPreviewAsset,
+    clearPreview: () => resetPreviewState(selectedEntries.value.length === 1 ? selectedEntry.value : null),
   };
 }

@@ -13,8 +13,9 @@ use axum::{
 use base64::Engine as _;
 use futures::{SinkExt, StreamExt};
 use onekey_files_common::{
-    ApiError, CurrentUser, DeleteRequest, DownloadAcceptResponse, DownloadStartRequest, Endpoint,
-    Envelope, ErrorCode, EventAuthMessage, FileListRequest, FileListResponse,
+    ApiError, AppAuthConfig, AppConfigResponse, CurrentUser, DeleteRequest,
+    DownloadAcceptResponse, DownloadStartRequest, Endpoint, Envelope, ErrorCode,
+    EventAuthMessage, FileListRequest, FileListResponse,
     FileOperationResponse, FileStatRequest, FileStatResponse, HashRequest, LoginResponse,
     MkdirRequest, MoveRequest, RenameRequest, TaskStatusPayload, TaskSummary, TransferChunk,
     UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest, kinds,
@@ -119,6 +120,14 @@ pub async fn auth_logout(
         "web logout completed"
     );
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn app_config(State(state): State<AppState>) -> Json<AppConfigResponse> {
+    Json(AppConfigResponse {
+        auth: AppAuthConfig {
+            session_expires_in: state.jwt_expires().as_secs(),
+        },
+    })
 }
 
 pub async fn list_agents(

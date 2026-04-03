@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import ActionIcon from "@/components/actionbar/ActionIcon.vue";
-import TooltipAnchor from "@/components/feedback/TooltipAnchor.vue";
 import { computed } from "vue";
+import { FileSearch } from "lucide-vue-next";
 import { useFileActions } from "@/composables/useFileActions";
 import { useFilesStore } from "@/stores/files";
-import { useUiStore } from "@/stores/ui";
+import { formatApiDateValue } from "@/lib/datetime";
+import { formatFileSize } from "@/lib/filesize";
 
 const files = useFilesStore();
 const actions = useFileActions();
-const ui = useUiStore();
 
-const currentEntry = computed(() => actions.previewState.entry || actions.selectedEntry.value);
+const currentEntry = computed(() => actions.previewState.entry || actions.selectedEntry.value || null);
+const currentEntrySize = computed(() =>
+  currentEntry.value?.file_type === "directory" ? "—" : formatFileSize(currentEntry.value?.size),
+);
+const currentEntryModified = computed(() =>
+  currentEntry.value ? formatApiDateValue(currentEntry.value.modified_at) : "—",
+);
 </script>
 
 <template>
@@ -18,37 +23,72 @@ const currentEntry = computed(() => actions.previewState.entry || actions.select
     <div class="panel-header">
       <div>
         <h2 class="panel-heading">Preview</h2>
-        <p class="panel-copy">Selection details and lightweight preview.</p>
       </div>
-      <TooltipAnchor label="Hide">
-        <button
-          class="icon-button preview-close-button"
-          type="button"
-          aria-label="Hide"
-          @click="ui.setPreviewPanelVisible(false)"
-        >
-          <ActionIcon name="hide" />
-        </button>
-      </TooltipAnchor>
     </div>
 
-    <div class="preview-placeholder">
-      <p class="path-copy">{{ currentEntry?.path || files.currentPath.value || "No file selected" }}</p>
+    <template v-if="currentEntry">
+      <div class="preview-meta">
+        <dl class="preview-kv">
+          <dt>Name</dt>
+          <dd>{{ currentEntry.name }}</dd>
+          <dt>Type</dt>
+          <dd>{{ currentEntry.file_type }}</dd>
+          <dt>Size</dt>
+          <dd>{{ currentEntrySize }}</dd>
+          <dt>Modified</dt>
+          <dd>{{ currentEntryModified }}</dd>
+          <dt>Path</dt>
+          <dd>{{ currentEntry.path }}</dd>
+        </dl>
+      </div>
 
-      <p v-if="actions.previewState.loading" class="path-copy">Loading preview…</p>
-      <p v-else-if="actions.previewState.error" class="inline-error">
-        {{ actions.previewState.error }}
-      </p>
-      <pre v-else-if="actions.previewState.kind === 'text'" class="preview-text">
+      <div class="preview-body">
+        <div
+          v-if="actions.previewState.loading && actions.previewState.entry?.path === currentEntry.path"
+          class="preview-placeholder"
+        >
+          Loading preview…
+        </div>
+        <div
+          v-else-if="actions.previewState.error && actions.previewState.entry?.path === currentEntry.path"
+          class="preview-error"
+        >
+          {{ actions.previewState.error }}
+        </div>
+        <pre
+          v-else-if="actions.previewState.kind === 'text' && actions.previewState.entry?.path === currentEntry.path"
+          class="preview-text"
+        >
 {{ actions.previewState.text }}
-      </pre>
-      <img
-        v-else-if="actions.previewState.kind === 'image' && actions.previewState.imageUrl"
-        :src="actions.previewState.imageUrl"
-        alt="Preview"
-        class="preview-image"
-      />
-      <p v-else class="path-copy">Choose a file and click Preview, or use the context menu.</p>
+        </pre>
+        <img
+          v-else-if="
+            actions.previewState.kind === 'image' &&
+            actions.previewState.entry?.path === currentEntry.path &&
+            actions.previewState.imageUrl
+          "
+          :src="actions.previewState.imageUrl"
+          :alt="currentEntry.name"
+          class="preview-image"
+        />
+        <div v-else class="preview-placeholder">
+          {{
+            actions.isPreviewable(currentEntry)
+              ? "Use Preview to load this file."
+              : "Preview is available for text files and common image formats."
+          }}
+        </div>
+      </div>
+    </template>
+    <div v-else class="preview-body preview-body--empty">
+      <div class="preview-placeholder preview-placeholder--empty">
+        <div class="preview-empty-icon" aria-hidden="true">
+          <FileSearch />
+        </div>
+        <p class="preview-empty-copy">
+          Select a single file to inspect details or open a lightweight preview.
+        </p>
+      </div>
     </div>
   </aside>
 </template>

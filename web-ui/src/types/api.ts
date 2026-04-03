@@ -35,6 +35,12 @@ export interface CurrentUser {
   username: string;
 }
 
+export interface AppConfigResponse {
+  auth: {
+    session_expires_in: number;
+  };
+}
+
 export interface LoginResponse {
   token: string;
   token_type: string;

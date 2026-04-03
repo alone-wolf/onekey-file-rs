@@ -1,6 +1,7 @@
 import { computed, reactive, readonly, toRefs } from "vue";
 import type { AgentNode, FileEntry } from "@/types/api";
 import { listAgents as listAgentsRequest } from "@/api/agents";
+import { useUiStore } from "./ui";
 
 interface AgentViewState {
   currentPath: string;
@@ -15,6 +16,7 @@ const state = reactive({
   error: "",
   agentViewCache: {} as Record<string, AgentViewState>,
 });
+const ui = useUiStore();
 
 function getAgentById(agentId: string): AgentNode | null {
   return state.agents.find((agent) => agent.agent_id === agentId) ?? null;
@@ -60,6 +62,7 @@ async function loadAgents(): Promise<AgentNode[]> {
     return agents;
   } catch (error) {
     state.error = error instanceof Error ? error.message : "Failed to load agents";
+    ui.pushToast(state.error, "error", 3600);
     throw error;
   } finally {
     state.loading = false;

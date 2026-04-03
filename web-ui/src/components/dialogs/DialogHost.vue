@@ -4,14 +4,20 @@ import { useUiStore } from "@/stores/ui";
 
 const ui = useUiStore();
 const inputRef = ref<HTMLInputElement | null>(null);
+const selectRef = ref<HTMLSelectElement | null>(null);
 
 watch(
   () => ui.dialog.value.open,
   async (open) => {
-    if (open && ui.dialog.value.kind === "prompt") {
+    if (open && ui.dialog.value.kind !== "confirm") {
       await nextTick();
-      inputRef.value?.focus();
-      inputRef.value?.select();
+      if (ui.dialog.value.kind === "prompt") {
+        inputRef.value?.focus();
+        inputRef.value?.select();
+        return;
+      }
+
+      selectRef.value?.focus();
     }
   },
 );
@@ -21,7 +27,7 @@ function handleCancel(): void {
 }
 
 function handleSubmit(): void {
-  if (ui.dialog.value.kind === "prompt") {
+  if (ui.dialog.value.kind !== "confirm") {
     ui.closeDialog(ui.dialog.value.value);
     return;
   }
@@ -64,12 +70,32 @@ function handleKeydown(event: KeyboardEvent): void {
           <p v-if="ui.dialog.value.error" class="inline-error">{{ ui.dialog.value.error }}</p>
         </div>
 
+        <div v-else-if="ui.dialog.value.kind === 'select'" class="dialog-body">
+          <select
+            ref="selectRef"
+            :value="ui.dialog.value.value"
+            class="dialog-input"
+            @change="ui.setDialogValue(($event.target as HTMLSelectElement).value)"
+            @keydown.enter.prevent="handleSubmit"
+          >
+            <option
+              v-for="option in ui.dialog.value.options"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+          <p v-if="ui.dialog.value.error" class="inline-error">{{ ui.dialog.value.error }}</p>
+        </div>
+
         <footer class="dialog-footer">
-          <button class="ghost-pill" type="button" @click="handleCancel">
+          <button class="button button--secondary" type="button" @click="handleCancel">
             {{ ui.dialog.value.cancelLabel }}
           </button>
           <button
-            :class="ui.dialog.value.danger ? 'danger-pill' : 'primary-pill'"
+            class="button"
+            :class="ui.dialog.value.danger ? 'button--danger' : 'button--primary'"
             type="button"
             @click="handleSubmit"
           >

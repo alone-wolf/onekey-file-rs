@@ -32,7 +32,7 @@ async function handleAction(run: () => Promise<unknown>): Promise<void> {
       <button
         v-for="action in menuActions"
         :key="action.key"
-        class="context-menu-item"
+        class="text-button menu-button context-menu-item"
         type="button"
         @click.stop="handleAction(action.run)"
       >

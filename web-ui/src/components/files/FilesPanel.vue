@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import ActionBar from "@/components/actionbar/ActionBar.vue";
 import ContextMenu from "@/components/files/ContextMenu.vue";
 import PreviewPanel from "@/components/preview/PreviewPanel.vue";
 import { useFilesStore } from "@/stores/files";
@@ -22,24 +23,11 @@ const selectionSummary = computed(() => {
 <template>
   <section class="workspace-grid-shell" :class="{ 'workspace-grid-shell--preview-hidden': !ui.previewPanelVisible.value }">
     <section class="panel-card files-panel">
-      <div class="panel-header">
-        <div>
-          <h2 class="panel-heading">Files</h2>
-          <p class="panel-copy">Directories first, then files. Double-click a folder to open.</p>
-        </div>
+      <ActionBar />
+      <FilesTable :entries="files.visibleEntries.value" />
+      <div class="files-panel-status">
         <span class="panel-meta">{{ selectionSummary }}</span>
       </div>
-
-      <div class="inline-error" v-if="files.error.value">{{ files.error.value }}</div>
-      <div
-        v-if="ui.notice.value.message"
-        class="inline-notice"
-        :class="`notice-${ui.notice.value.kind}`"
-      >
-        {{ ui.notice.value.message }}
-      </div>
-
-      <FilesTable :entries="files.visibleEntries.value" />
     </section>
     <PreviewPanel v-if="ui.previewPanelVisible.value" />
     <ContextMenu />

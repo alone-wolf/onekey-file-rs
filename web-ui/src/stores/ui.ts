@@ -1,9 +1,12 @@
 import { reactive, readonly, toRefs } from "vue";
+import { usePreferencesStore } from "@/stores/preferences";
 import type { FileEntry } from "@/types/api";
+
+const preferences = usePreferencesStore();
 
 interface PromptDialogState {
   open: boolean;
-  kind: "prompt" | "confirm";
+  kind: "prompt" | "confirm" | "select";
   title: string;
   message: string;
   confirmLabel: string;
@@ -12,6 +15,7 @@ interface PromptDialogState {
   value: string;
   placeholder: string;
   error: string;
+  options: Array<{ label: string; value: string }>;
 }
 
 interface ToastItem {
@@ -21,10 +25,10 @@ interface ToastItem {
 }
 
 const state = reactive({
-  agentsPanelCollapsed: false,
   treeViewPanelCollapsed: false,
   tasksPanelCollapsed: true,
-  previewPanelVisible: true,
+  previewPanelVisible: preferences.previewPanelVisible.value,
+  settingsDialogOpen: false,
   contextMenu: {
     open: false,
     x: 0,
@@ -53,16 +57,13 @@ const state = reactive({
     value: "",
     placeholder: "",
     error: "",
+    options: [],
   } as PromptDialogState,
 });
 
 let dialogResolver: ((value: string | boolean | null) => void) | null = null;
 let nextToastId = 1;
 const toastTimers = new Map<number, ReturnType<typeof window.setTimeout>>();
-
-function toggleAgentsPanel(): void {
-  state.agentsPanelCollapsed = !state.agentsPanelCollapsed;
-}
 
 function toggleTreeViewPanel(): void {
   state.treeViewPanelCollapsed = !state.treeViewPanelCollapsed;
@@ -77,11 +78,22 @@ function setTasksPanelCollapsed(collapsed: boolean): void {
 }
 
 function togglePreviewPanel(): void {
-  state.previewPanelVisible = !state.previewPanelVisible;
+  setPreviewPanelVisible(!state.previewPanelVisible);
 }
 
 function setPreviewPanelVisible(visible: boolean): void {
   state.previewPanelVisible = visible;
+  preferences.setPreviewPanelVisible(visible);
+}
+
+function openSettingsDialog(): void {
+  state.settingsDialogOpen = true;
+  hideTooltip();
+}
+
+function closeSettingsDialog(): void {
+  state.settingsDialogOpen = false;
+  hideTooltip();
 }
 
 function openContextMenu(entry: FileEntry, x: number, y: number): void {
@@ -152,6 +164,7 @@ function clearNotice(): void {
 function closeDialog(result: string | boolean | null = null): void {
   state.dialog.open = false;
   state.dialog.error = "";
+  state.dialog.options = [];
   hideTooltip();
   if (dialogResolver) {
     const resolve = dialogResolver;
@@ -179,6 +192,33 @@ function openPromptDialog(options: {
   state.dialog.value = options.initialValue ?? "";
   state.dialog.placeholder = options.placeholder ?? "";
   state.dialog.error = "";
+  state.dialog.options = [];
+
+  return new Promise((resolve) => {
+    dialogResolver = (value) => resolve((value as string | null) ?? null);
+  });
+}
+
+function openSelectDialog(options: {
+  title: string;
+  message: string;
+  initialValue?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  options: Array<{ label: string; value: string }>;
+}): Promise<string | null> {
+  state.dialog.open = true;
+  state.dialog.kind = "select";
+  state.dialog.title = options.title;
+  state.dialog.message = options.message;
+  state.dialog.confirmLabel = options.confirmLabel ?? "Confirm";
+  state.dialog.cancelLabel = options.cancelLabel ?? "Cancel";
+  state.dialog.danger = options.danger ?? false;
+  state.dialog.options = options.options;
+  state.dialog.value = options.initialValue ?? options.options[0]?.value ?? "";
+  state.dialog.placeholder = "";
+  state.dialog.error = "";
 
   return new Promise((resolve) => {
     dialogResolver = (value) => resolve((value as string | null) ?? null);
@@ -202,6 +242,7 @@ function openConfirmDialog(options: {
   state.dialog.value = "";
   state.dialog.placeholder = "";
   state.dialog.error = "";
+  state.dialog.options = [];
 
   return new Promise((resolve) => {
     dialogResolver = (value) => resolve(Boolean(value));
@@ -224,12 +265,13 @@ export function useUiStore() {
   return {
     state: readonly(state),
     ...toRefs(state),
-    toggleAgentsPanel,
     toggleTreeViewPanel,
     toggleTasksPanel,
     setTasksPanelCollapsed,
     togglePreviewPanel,
     setPreviewPanelVisible,
+    openSettingsDialog,
+    closeSettingsDialog,
     openContextMenu,
     closeContextMenu,
     showTooltip,
@@ -239,6 +281,7 @@ export function useUiStore() {
     setNotice,
     clearNotice,
     openPromptDialog,
+    openSelectDialog,
     openConfirmDialog,
     closeDialog,
     setDialogValue,

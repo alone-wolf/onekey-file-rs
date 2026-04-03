@@ -1,4 +1,4 @@
-import type { CurrentUser, LoginResponse } from "@/types/api";
+import type { AppConfigResponse, CurrentUser, LoginResponse } from "@/types/api";
 import { jsonRequestOptions, requestJson } from "./http";
 
 function encodeBasicAuth(username: string, password: string): string {
@@ -24,4 +24,8 @@ export async function logout(): Promise<{ ok: boolean }> {
     "/api/auth/logout",
     jsonRequestOptions({}, { method: "POST" }),
   );
+}
+
+export async function getAppConfig(): Promise<AppConfigResponse> {
+  return requestJson<AppConfigResponse>("/api/app/config");
 }

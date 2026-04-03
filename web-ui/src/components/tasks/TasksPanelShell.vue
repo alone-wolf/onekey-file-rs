@@ -6,6 +6,7 @@ import { formatApiDateValue } from "@/lib/datetime";
 import TaskList from "@/components/tasks/TaskList.vue";
 import { useTasksStore } from "@/stores/tasks";
 import { useUiStore } from "@/stores/ui";
+import type { IsoDateTime } from "@/types/api";
 
 const tasks = useTasksStore();
 const ui = useUiStore();
@@ -43,13 +44,8 @@ function formatKind(value: string): string {
     .join(" ");
 }
 
-function formatUpdatedAt(value: NonNullable<typeof currentTask.value>["updated_at"]): string {
-  return formatApiDateValue(value, "en", {
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function formatUpdatedAt(value: IsoDateTime): string {
+  return formatApiDateValue(value);
 }
 
 function formatTaskContent(value: unknown): string {

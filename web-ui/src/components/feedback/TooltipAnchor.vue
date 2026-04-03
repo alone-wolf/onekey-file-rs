@@ -11,7 +11,7 @@ const ui = useUiStore();
 const anchor = ref<HTMLElement | null>(null);
 
 function showTooltip(): void {
-  if (props.disabled || !props.label || !anchor.value) {
+  if (!props.label || !anchor.value) {
     return;
   }
 

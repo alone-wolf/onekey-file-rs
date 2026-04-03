@@ -23,13 +23,13 @@ async function handleUploadChange(event: Event): Promise<void> {
 </script>
 
 <template>
-  <section class="panel-card actionbar-card">
+  <div class="actionbar-card files-panel-toolbar">
     <div class="action-row">
       <div class="action-cluster">
         <div class="action-group">
           <TooltipAnchor :label="files.showHidden.value ? 'Hide Hidden Files' : 'Show Hidden Files'">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               :aria-label="files.showHidden.value ? 'Hide Hidden Files' : 'Show Hidden Files'"
               @click="files.toggleShowHidden()"
@@ -44,7 +44,7 @@ async function handleUploadChange(event: Event): Promise<void> {
         <div class="action-group">
           <TooltipAnchor label="Preview Selected File" :disabled="!actions.canPreview.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Preview Selected File"
               :disabled="!actions.canPreview.value"
@@ -55,7 +55,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Calculate Hash" :disabled="!actions.canHash.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Calculate Hash"
               :disabled="!actions.canHash.value"
@@ -71,7 +71,7 @@ async function handleUploadChange(event: Event): Promise<void> {
         <div class="action-group">
           <TooltipAnchor label="Download Selected File" :disabled="!actions.canDownload.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Download Selected File"
               :disabled="!actions.canDownload.value"
@@ -82,7 +82,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Upload Files">
             <button
-              class="icon-pill icon-pill--primary"
+              class="icon-button icon-button--primary"
               type="button"
               aria-label="Upload Files"
               @click="openUploadPicker()"
@@ -97,7 +97,7 @@ async function handleUploadChange(event: Event): Promise<void> {
         <div class="action-group">
           <TooltipAnchor label="Create Folder">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Create Folder"
               @click="actions.createFolder()"
@@ -107,7 +107,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Rename Selected Entry" :disabled="!actions.canRename.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Rename Selected Entry"
               :disabled="!actions.canRename.value"
@@ -118,7 +118,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Move Selected Entry" :disabled="!actions.canMove.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Move Selected Entry"
               :disabled="!actions.canMove.value"
@@ -129,7 +129,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Delete Selected Entries" :disabled="!actions.canDelete.value">
             <button
-              class="icon-pill icon-pill--danger"
+              class="icon-button icon-button--danger"
               type="button"
               aria-label="Delete Selected Entries"
               :disabled="!actions.canDelete.value"
@@ -145,7 +145,7 @@ async function handleUploadChange(event: Event): Promise<void> {
         <div class="action-group">
           <TooltipAnchor label="Create Zip Archive" :disabled="!actions.canZip.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Create Zip Archive"
               :disabled="!actions.canZip.value"
@@ -156,7 +156,7 @@ async function handleUploadChange(event: Event): Promise<void> {
           </TooltipAnchor>
           <TooltipAnchor label="Extract Zip Archive" :disabled="!actions.canUnzip.value">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
               aria-label="Extract Zip Archive"
               :disabled="!actions.canUnzip.value"
@@ -170,11 +170,11 @@ async function handleUploadChange(event: Event): Promise<void> {
 
       <div class="action-cluster action-cluster-end">
         <div class="action-group">
-          <TooltipAnchor :label="ui.previewPanelVisible.value ? 'Hide Preview Panel' : 'Show Preview Panel'">
+          <TooltipAnchor :label="ui.previewPanelVisible.value ? 'Hide Preview' : 'Show Preview'">
             <button
-              class="icon-pill"
+              class="icon-button"
               type="button"
-              :aria-label="ui.previewPanelVisible.value ? 'Hide Preview Panel' : 'Show Preview Panel'"
+              :aria-label="ui.previewPanelVisible.value ? 'Hide Preview' : 'Show Preview'"
               @click="ui.togglePreviewPanel()"
             >
               <ActionIcon name="preview-panel" />
@@ -185,5 +185,5 @@ async function handleUploadChange(event: Event): Promise<void> {
 
       <input ref="uploadInput" hidden multiple type="file" @change="handleUploadChange" />
     </div>
-  </section>
+  </div>
 </template>

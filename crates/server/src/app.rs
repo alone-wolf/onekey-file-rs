@@ -20,6 +20,7 @@ fn web_ui_router() -> Router<AppState> {
 
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
+        .route("/api/app/config", get(handlers::app_config))
         .route("/api/auth/me", get(handlers::auth_me))
         .route("/api/auth/logout", post(handlers::auth_logout))
         .route("/api/agents", get(handlers::list_agents))

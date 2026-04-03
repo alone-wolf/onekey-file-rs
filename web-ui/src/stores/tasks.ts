@@ -1,11 +1,13 @@
 import { computed, reactive, readonly, toRefs } from "vue";
 import type {
+  IsoDateTime,
   TaskErrorPayload,
   TaskStatusPayload,
   TaskSummary,
   TransferProgressPayload,
 } from "@/types/api";
 import { listTasks } from "@/api/tasks";
+import { compareApiDateValues } from "@/lib/datetime";
 
 interface TaskItem extends TaskSummary {
   bytesDone?: number;
@@ -26,10 +28,8 @@ const state = reactive({
   initialized: false,
 });
 
-function compareDateValues(left: string | null | undefined, right: string | null | undefined): number {
-  const leftValue = left ? Date.parse(left) : 0;
-  const rightValue = right ? Date.parse(right) : 0;
-  return leftValue - rightValue;
+function compareDateValues(left: IsoDateTime | null | undefined, right: IsoDateTime | null | undefined): number {
+  return compareApiDateValues(left, right);
 }
 
 function compareTasksForDisplay(left: TaskItem, right: TaskItem): number {
