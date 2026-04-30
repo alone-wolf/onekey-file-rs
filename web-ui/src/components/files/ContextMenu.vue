@@ -34,6 +34,7 @@ async function handleAction(run: () => Promise<unknown>): Promise<void> {
         :key="action.key"
         class="text-button menu-button context-menu-item"
         type="button"
+        :disabled="action.disabled"
         @click.stop="handleAction(action.run)"
       >
         {{ action.label }}

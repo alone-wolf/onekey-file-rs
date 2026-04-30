@@ -11,6 +11,7 @@ export const SERVER_EVENT_KIND = {
   agentStatusChanged: "agent.status.changed",
   taskSeeded: "task.seeded",
   taskStatus: "task.status",
+  taskStatusChanged: "task.status.changed",
   taskError: "task.error",
   transferProgress: "transfer.progress",
 } as const;
@@ -22,6 +23,7 @@ export interface KnownServerEventPayloadMap {
   "agent.status.changed": AgentNode;
   "task.seeded": TaskSummary;
   "task.status": TaskStatusPayload;
+  "task.status.changed": TaskStatusPayload;
   "task.error": TaskErrorPayload;
   "transfer.progress": TransferProgressPayload;
 }

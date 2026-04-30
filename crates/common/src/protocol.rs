@@ -12,6 +12,8 @@ pub mod kinds {
     pub const AGENT_STATUS_CHANGED: &str = "agent.status.changed";
     pub const FILE_LIST_REQUEST: &str = "file.list.request";
     pub const FILE_LIST_RESPONSE: &str = "file.list.response";
+    pub const FILE_SEARCH_REQUEST: &str = "file.search.request";
+    pub const FILE_SEARCH_RESPONSE: &str = "file.search.response";
     pub const FILE_STAT_REQUEST: &str = "file.stat.request";
     pub const FILE_STAT_RESPONSE: &str = "file.stat.response";
     pub const FILE_MKDIR_REQUEST: &str = "file.mkdir.request";
@@ -26,6 +28,8 @@ pub mod kinds {
     pub const FILE_HASH_RESPONSE: &str = "file.hash.response";
     pub const TRANSFER_DOWNLOAD_START: &str = "transfer.download.start";
     pub const TRANSFER_DOWNLOAD_ACCEPT: &str = "transfer.download.accept";
+    pub const TRANSFER_DOWNLOAD_ZIP_START: &str = "transfer.download.zip.start";
+    pub const TRANSFER_DOWNLOAD_ZIP_ACCEPT: &str = "transfer.download.zip.accept";
     pub const TRANSFER_DOWNLOAD_CHUNK: &str = "transfer.download.chunk";
     pub const TRANSFER_DOWNLOAD_END: &str = "transfer.download.end";
     pub const TRANSFER_UPLOAD_START: &str = "transfer.upload.start";
@@ -39,6 +43,7 @@ pub mod kinds {
     pub const FILE_UNZIP_REQUEST: &str = "file.unzip.request";
     pub const FILE_UNZIP_RESPONSE: &str = "file.unzip.response";
     pub const TASK_STATUS: &str = "task.status";
+    pub const TASK_STATUS_CHANGED: &str = "task.status.changed";
     pub const TASK_ERROR: &str = "task.error";
 }
 

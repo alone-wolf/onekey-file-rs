@@ -27,6 +27,7 @@ export const FILE_SIZE_UNIT_OPTIONS: Array<{ label: string; value: FileSizeUnitS
 ];
 
 interface PersistedPreferences {
+  treeViewPanelVisible?: boolean;
   previewPanelVisible?: boolean;
   fileSizeUnitSystem?: FileSizeUnitSystem;
   dateTimeFormat?: DateTimeFormatPreset;
@@ -42,6 +43,7 @@ function isDateTimeFormatPreset(value: unknown): value is DateTimeFormatPreset {
 
 function loadPreferences(): Required<PersistedPreferences> {
   const defaults: Required<PersistedPreferences> = {
+    treeViewPanelVisible: true,
     previewPanelVisible: true,
     fileSizeUnitSystem: "decimal",
     dateTimeFormat: "slash-datetime",
@@ -59,6 +61,10 @@ function loadPreferences(): Required<PersistedPreferences> {
 
     const parsed = JSON.parse(raw) as PersistedPreferences;
     return {
+      treeViewPanelVisible:
+        typeof parsed.treeViewPanelVisible === "boolean"
+          ? parsed.treeViewPanelVisible
+          : defaults.treeViewPanelVisible,
       previewPanelVisible:
         typeof parsed.previewPanelVisible === "boolean" ? parsed.previewPanelVisible : defaults.previewPanelVisible,
       fileSizeUnitSystem: isFileSizeUnitSystem(parsed.fileSizeUnitSystem)
@@ -83,11 +89,17 @@ function persistPreferences(): void {
   window.localStorage.setItem(
     PREFERENCES_STORAGE_KEY,
     JSON.stringify({
+      treeViewPanelVisible: state.treeViewPanelVisible,
       previewPanelVisible: state.previewPanelVisible,
       fileSizeUnitSystem: state.fileSizeUnitSystem,
       dateTimeFormat: state.dateTimeFormat,
     } satisfies PersistedPreferences),
   );
+}
+
+function setTreeViewPanelVisible(visible: boolean): void {
+  state.treeViewPanelVisible = visible;
+  persistPreferences();
 }
 
 function setPreviewPanelVisible(visible: boolean): void {
@@ -109,6 +121,7 @@ export function usePreferencesStore() {
   return {
     state: readonly(state),
     ...toRefs(state),
+    setTreeViewPanelVisible,
     setPreviewPanelVisible,
     setFileSizeUnitSystem,
     setDateTimeFormat,

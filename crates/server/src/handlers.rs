@@ -13,12 +13,14 @@ use axum::{
 use base64::Engine as _;
 use futures::{SinkExt, StreamExt};
 use onekey_files_common::{
-    ApiError, AppAuthConfig, AppConfigResponse, CurrentUser, DeleteRequest,
-    DownloadAcceptResponse, DownloadStartRequest, Endpoint, Envelope, ErrorCode,
-    EventAuthMessage, FileListRequest, FileListResponse,
-    FileOperationResponse, FileStatRequest, FileStatResponse, HashRequest, LoginResponse,
-    MkdirRequest, MoveRequest, RenameRequest, TaskStatusPayload, TaskSummary, TransferChunk,
-    UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest, kinds,
+    ApiError, AppAuthConfig, AppConfigResponse, CopyRequest, CurrentUser, DeleteRequest,
+    DownloadAcceptResponse, DownloadStartRequest, DownloadZipRequest, Endpoint, Envelope,
+    ErrorCode, EventAuthMessage, FileListRequest, FileListResponse, FileOperationResponse,
+    FileSearchRequest, FileSearchResponse, FileStatRequest, FileStatResponse, HashRequest,
+    LoginResponse, ManagedRoot, MkdirRequest, MoveRequest, RenameRequest,
+    StreamingZipDownloadAcceptResponse, StreamingZipDownloadStartRequest, TaskStatusPayload,
+    TaskSummary, TransferChunk, UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest,
+    kinds,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -69,6 +71,13 @@ impl IntoResponse for AppError {
 #[derive(Debug, Deserialize)]
 pub struct PathQuery {
     pub path: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileSearchApiRequest {
+    pub agent_id: String,
+    #[serde(flatten)]
+    pub search: FileSearchRequest,
 }
 
 pub async fn healthz() -> Json<serde_json::Value> {
@@ -136,6 +145,27 @@ pub async fn list_agents(
     Json(state.list_agents().await)
 }
 
+pub async fn list_agents_v1(
+    State(state): State<AppState>,
+) -> Json<Vec<onekey_files_common::AgentNode>> {
+    Json(state.list_agents().await)
+}
+
+pub async fn list_roots(State(state): State<AppState>) -> Json<Vec<ManagedRoot>> {
+    Json(state.list_roots().await)
+}
+
+pub async fn get_root(
+    State(state): State<AppState>,
+    Path(root_id): Path<String>,
+) -> Result<Json<ManagedRoot>, AppError> {
+    let root = state
+        .get_root(&root_id)
+        .await
+        .ok_or_else(|| ApiError::new(ErrorCode::FileNotFound, "root not found"))?;
+    Ok(Json(root))
+}
+
 pub async fn list_tasks(State(state): State<AppState>) -> Json<TaskListResponse> {
     Json(TaskListResponse {
         tasks: state.list_tasks().await,
@@ -151,6 +181,14 @@ pub async fn get_task(
         .await
         .ok_or_else(|| ApiError::new(ErrorCode::FileNotFound, "task not found"))?;
     Ok(Json(task))
+}
+
+pub async fn copy_virtual_paths(
+    State(state): State<AppState>,
+    Json(payload): Json<CopyRequest>,
+) -> Result<Json<AcceptedTaskResponse>, AppError> {
+    let accepted = state.copy_virtual_paths(payload).await?;
+    Ok(Json(accepted))
 }
 
 pub async fn list_files(
@@ -176,6 +214,39 @@ pub async fn list_files(
         kinds::FILE_LIST_REQUEST,
         &agent_id,
         Some(&payload.path),
+        started_at,
+        response.as_ref().err(),
+    );
+    let response = response?;
+    Ok(Json(response))
+}
+
+pub async fn search_files(
+    State(state): State<AppState>,
+    Json(payload): Json<FileSearchApiRequest>,
+) -> Result<Json<FileSearchResponse>, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::FILE_SEARCH_REQUEST,
+        agent_id = %payload.agent_id,
+        path = %payload.search.base_path,
+        recursive = payload.search.recursive,
+        "handling file search request"
+    );
+    let response = state
+        .send_request_typed(
+            &payload.agent_id,
+            kinds::FILE_SEARCH_REQUEST,
+            &payload.search,
+        )
+        .await;
+    log_api_result(
+        kinds::FILE_SEARCH_REQUEST,
+        &payload.agent_id,
+        Some(&payload.search.base_path),
         started_at,
         response.as_ref().err(),
     );
@@ -403,6 +474,14 @@ pub async fn file_content(
     stream_file_response(state, agent_id, query.path, false, false).await
 }
 
+pub async fn download_zip(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(body): Json<DownloadZipRequest>,
+) -> Result<Response, AppError> {
+    stream_zip_response(state, agent_id, body).await
+}
+
 async fn stream_file_response(
     state: AppState,
     agent_id: String,
@@ -462,28 +541,12 @@ async fn stream_file_response(
         }
     };
 
-    let stream = ReceiverStream::new(rx)
-        .map(|item| item.map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string())));
-
-    let mut response = Body::from_stream(stream).into_response();
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    response.headers_mut().insert(
-        header::CONTENT_LENGTH,
-        HeaderValue::from_str(&accepted.size.to_string())
-            .unwrap_or_else(|_| HeaderValue::from_static("0")),
-    );
-    let disposition = if attachment {
-        format!("attachment; filename=\"{}\"", accepted.file_name)
-    } else {
-        format!("inline; filename=\"{}\"", accepted.file_name)
-    };
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition)
-            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    let response = build_download_stream_response(
+        rx,
+        "application/octet-stream",
+        &accepted.file_name,
+        Some(accepted.size),
+        attachment,
     );
     log_api_result(
         kinds::TRANSFER_DOWNLOAD_START,
@@ -493,6 +556,141 @@ async fn stream_file_response(
         None,
     );
     Ok(response)
+}
+
+async fn stream_zip_response(
+    state: AppState,
+    agent_id: String,
+    body: DownloadZipRequest,
+) -> Result<Response, AppError> {
+    let started_at = Instant::now();
+    info!(
+        component = "server",
+        event = "api.request",
+        outcome = "started",
+        kind = %kinds::TRANSFER_DOWNLOAD_ZIP_START,
+        agent_id = %agent_id,
+        path = %body.download_name,
+        "handling streaming zip download request"
+    );
+
+    let task_id = Uuid::new_v4().to_string();
+    let transfer_id = Uuid::new_v4().to_string();
+    let rx = state.register_download_stream(transfer_id.clone()).await;
+    let request = StreamingZipDownloadStartRequest {
+        task_id: task_id.clone(),
+        transfer_id: transfer_id.clone(),
+        source_paths: body.source_paths,
+        download_name: body.download_name,
+    };
+
+    let accepted = match state
+        .send_request_typed::<_, StreamingZipDownloadAcceptResponse>(
+            &agent_id,
+            kinds::TRANSFER_DOWNLOAD_ZIP_START,
+            &request,
+        )
+        .await
+    {
+        Ok(payload) => payload,
+        Err(error) => {
+            state.remove_download_stream(&transfer_id).await;
+            log_api_result(
+                kinds::TRANSFER_DOWNLOAD_ZIP_START,
+                &agent_id,
+                Some(&request.download_name),
+                started_at,
+                Some(&error),
+            );
+            return Err(error.into());
+        }
+    };
+
+    let response = build_download_stream_response(
+        rx,
+        "application/zip",
+        &accepted.file_name,
+        accepted.size,
+        true,
+    );
+    log_api_result(
+        kinds::TRANSFER_DOWNLOAD_ZIP_START,
+        &agent_id,
+        Some(&request.download_name),
+        started_at,
+        None,
+    );
+    Ok(response)
+}
+
+fn build_download_stream_response(
+    rx: tokio::sync::mpsc::Receiver<std::result::Result<bytes::Bytes, ApiError>>,
+    content_type: &'static str,
+    file_name: &str,
+    size: Option<u64>,
+    attachment: bool,
+) -> Response {
+    let stream = ReceiverStream::new(rx)
+        .map(|item| item.map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string())));
+
+    let mut response = Body::from_stream(stream).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if let Some(size) = size {
+        response.headers_mut().insert(
+            header::CONTENT_LENGTH,
+            HeaderValue::from_str(&size.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
+        );
+    }
+    let disposition = build_content_disposition(file_name, attachment);
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    response
+}
+
+fn build_content_disposition(file_name: &str, attachment: bool) -> String {
+    let disposition_type = if attachment { "attachment" } else { "inline" };
+    let fallback = ascii_fallback_file_name(file_name);
+    let encoded = encode_content_disposition_utf8(file_name);
+    format!("{disposition_type}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+fn ascii_fallback_file_name(file_name: &str) -> String {
+    let fallback: String = file_name
+        .chars()
+        .map(|ch| match ch {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | ' ' | '.' | '-' | '_' | '(' | ')' | '[' | ']' => ch,
+            _ => '_',
+        })
+        .collect();
+    let fallback = fallback.trim();
+    if fallback.is_empty() {
+        "download".to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn encode_content_disposition_utf8(file_name: &str) -> String {
+    let mut encoded = String::with_capacity(file_name.len());
+    for byte in file_name.as_bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' | b'~' => {
+                encoded.push(*byte as char);
+            }
+            _ => {
+                encoded.push('%');
+                encoded.push(char::from(b"0123456789ABCDEF"[(byte >> 4) as usize]));
+                encoded.push(char::from(b"0123456789ABCDEF"[(byte & 0x0F) as usize]));
+            }
+        }
+    }
+    encoded
 }
 
 pub async fn upload_file(
@@ -643,6 +841,60 @@ pub async fn zip_path(
         task_id: payload.task_id,
         status: "accepted".to_string(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header;
+    use tokio::sync::mpsc;
+
+    use super::build_download_stream_response;
+
+    #[test]
+    fn download_response_uses_rfc5987_utf8_filename() {
+        let (_tx, rx) = mpsc::channel(1);
+        let response =
+            build_download_stream_response(rx, "application/zip", "录音.zip", None, true);
+        let disposition = response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .expect("content disposition")
+            .to_str()
+            .expect("header string");
+        assert_eq!(
+            disposition,
+            "attachment; filename=\"__.zip\"; filename*=UTF-8''%E5%BD%95%E9%9F%B3.zip"
+        );
+    }
+
+    #[test]
+    fn download_response_keeps_ascii_filename_stable() {
+        let (_tx, rx) = mpsc::channel(1);
+        let response = build_download_stream_response(
+            rx,
+            "application/octet-stream",
+            "release notes.txt",
+            Some(12),
+            false,
+        );
+        let disposition = response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .expect("content disposition")
+            .to_str()
+            .expect("header string");
+        assert_eq!(
+            disposition,
+            "inline; filename=\"release notes.txt\"; filename*=UTF-8''release%20notes.txt"
+        );
+        let content_length = response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .expect("content length")
+            .to_str()
+            .expect("content length string");
+        assert_eq!(content_length, "12");
+    }
 }
 
 pub async fn unzip_path(

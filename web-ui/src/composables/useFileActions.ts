@@ -1,25 +1,32 @@
 import { computed, reactive, watch } from "vue";
-import type { FileEntry } from "@/types/api";
+import type { VirtualFileEntry } from "@/types/resources";
 import {
-  downloadFileResponse,
-  hashFile,
-  mkdir,
-  move,
-  readFileBlob,
-  readFileContent,
-  remove as deletePath,
-  rename,
-  unzipPath,
-  uploadFile,
-  zipPaths,
-} from "@/api/files";
-import { useAgentsStore } from "@/stores/agents";
+  copyVirtualPaths,
+  deleteVirtualPath,
+  downloadVirtualFileResponse,
+  downloadVirtualSelectionAsZipResponse,
+  hashVirtualPath,
+  mkdirVirtualPath,
+  moveVirtualPath,
+  readVirtualBlob,
+  readVirtualText,
+  renameVirtualPath,
+  unzipVirtualPath,
+  uploadVirtualFile,
+  zipVirtualPaths,
+} from "@/api/virtual-fs";
+import { appendVirtualPath } from "@/lib/virtual-path";
 import { useFilesStore } from "@/stores/files";
 import {
   NAVIGATION_HISTORY_SILENT,
   useNavigationStore,
 } from "@/stores/navigation";
+import { useResourcesStore } from "@/stores/resources";
 import { useUiStore } from "@/stores/ui";
+import {
+  resolveUnifiedDownloadState,
+  type UnifiedDownloadMode,
+} from "@/lib/download-mode";
 
 const PREVIEWABLE_TEXT_EXTENSIONS = new Set([
   "txt",
@@ -77,7 +84,7 @@ const HASH_ALGORITHM_OPTIONS = [
 ] as const;
 
 const previewState = reactive({
-  entry: null as FileEntry | null,
+  entry: null as VirtualFileEntry | null,
   loading: false,
   kind: null as "text" | "image" | null,
   text: "",
@@ -97,15 +104,15 @@ function fileExtension(name: string): string {
   return parts.length > 1 ? parts.at(-1) || "" : "";
 }
 
-function isPreviewableText(entry: FileEntry): boolean {
+function isPreviewableText(entry: VirtualFileEntry): boolean {
   return PREVIEWABLE_TEXT_EXTENSIONS.has(fileExtension(entry.name));
 }
 
-function isPreviewableImage(entry: FileEntry): boolean {
+function isPreviewableImage(entry: VirtualFileEntry): boolean {
   return PREVIEWABLE_IMAGE_EXTENSIONS.has(fileExtension(entry.name));
 }
 
-function isZipArchive(entry: FileEntry): boolean {
+function isZipArchive(entry: VirtualFileEntry): boolean {
   return fileExtension(entry.name) === "zip";
 }
 
@@ -133,21 +140,79 @@ function deriveDownloadFileName(response: Response, fallbackName: string): strin
   return fallbackName;
 }
 
-const agents = useAgentsStore();
 const files = useFilesStore();
 const navigation = useNavigationStore();
+const resources = useResourcesStore();
 const ui = useUiStore();
 
 const selectedEntries = computed(() => {
-  const byPath = new Map(files.state.entries.map((entry) => [entry.path, entry]));
-  return files.selectedPaths.value
+  const byPath = new Map(files.activeEntries.value.map((entry) => [entry.path, entry]));
+  return files.activeSelectedPaths.value
     .map((path) => byPath.get(path))
-    .filter((entry): entry is FileEntry => Boolean(entry));
+    .filter((entry): entry is VirtualFileEntry => Boolean(entry));
 });
 
 const selectedEntry = computed(() => selectedEntries.value[0] ?? null);
+const currentLocation = computed(() => files.currentLocation.value);
+const currentCapabilities = computed(() => currentLocation.value?.capabilities ?? []);
+const currentReadonly = computed(() => currentLocation.value?.readonly ?? false);
+const canPreview = computed(() => {
+  const entry = selectedEntry.value;
+  return Boolean(entry && (isPreviewableText(entry) || isPreviewableImage(entry)));
+});
+const canHash = computed(() => Boolean(selectedEntry.value && selectedEntry.value.file_type !== "directory"));
+const unifiedDownloadState = computed(() =>
+  resolveUnifiedDownloadState(selectedEntries.value, currentCapabilities.value),
+);
+const unifiedDownloadMode = computed<UnifiedDownloadMode>(() => unifiedDownloadState.value.mode);
+const canUnifiedDownload = computed(() => unifiedDownloadState.value.enabled);
+const unifiedDownloadTooltip = computed(() => unifiedDownloadState.value.tooltip);
+const canUpload = computed(
+  () => Boolean(files.currentPath.value && supportsCapability("upload") && !currentReadonly.value),
+);
+const canCreateFolder = computed(
+  () => Boolean(files.currentPath.value && supportsCapability("mkdir") && !currentReadonly.value),
+);
+const canRename = computed(
+  () => selectedEntries.value.length === 1 && supportsCapability("rename") && !currentReadonly.value,
+);
+const canMove = computed(
+  () => selectedEntries.value.length === 1 && supportsCapability("move") && !currentReadonly.value,
+);
+const canCopy = computed(
+  () =>
+    selectedEntries.value.length === 1 &&
+    selectedEntries.value[0]?.file_type !== "directory" &&
+    resources.managedRoots.value.length > 1,
+);
+const canDelete = computed(
+  () => selectedEntries.value.length > 0 && supportsCapability("delete") && !currentReadonly.value,
+);
+const canZip = computed(
+  () => selectedEntries.value.length > 0 && supportsCapability("zip") && !currentReadonly.value,
+);
+const canUnzip = computed(
+  () =>
+    Boolean(selectedEntry.value && isZipArchive(selectedEntry.value)) &&
+    supportsCapability("unzip") &&
+    !currentReadonly.value,
+);
 
-function resetPreviewState(entry: FileEntry | null): void {
+function supportsCapability(capability: string): boolean {
+  return currentCapabilities.value.includes(capability);
+}
+
+function canWriteCurrentRoot(): boolean {
+  return !currentReadonly.value;
+}
+
+function ensureWritableRoot(actionLabel: string): void {
+  if (!canWriteCurrentRoot()) {
+    throw new Error(`${actionLabel} is disabled on a readonly root`);
+  }
+}
+
+function resetPreviewState(entry: VirtualFileEntry | null): void {
   cleanupPreviewAsset();
   previewState.entry = entry;
   previewState.loading = false;
@@ -164,7 +229,7 @@ function syncPreviewSelection(): void {
 }
 
 watch(
-  () => files.selectedPaths.value,
+  () => files.activeSelectedPaths.value,
   () => {
     syncPreviewSelection();
   },
@@ -181,14 +246,6 @@ async function refreshCurrentDirectory(): Promise<void> {
   });
 }
 
-function ensureAgentId(): string {
-  const agentId = agents.selectedAgentId.value;
-  if (!agentId) {
-    throw new Error("No agent selected");
-  }
-  return agentId;
-}
-
 function triggerBrowserDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -198,25 +255,69 @@ function triggerBrowserDownload(blob: Blob, fileName: string): void {
   URL.revokeObjectURL(url);
 }
 
-async function startDownload(entry: FileEntry): Promise<void> {
-  const agentId = ensureAgentId();
-  const { blob, response } = await downloadFileResponse(agentId, entry.path);
+async function startDownload(entry: VirtualFileEntry): Promise<void> {
+  const { blob, response } = await downloadVirtualFileResponse(entry.path);
   triggerBrowserDownload(blob, deriveDownloadFileName(response, entry.name));
   ui.setNotice(`Download started: ${entry.name}`, "success");
 }
 
 async function downloadSelection(): Promise<void> {
-  for (const entry of selectedEntries.value.filter((item) => item.file_type !== "directory")) {
-    await startDownload(entry);
+  const entry =
+    selectedEntries.value.length === 1 && selectedEntries.value[0]?.file_type !== "directory"
+      ? selectedEntries.value[0]
+      : null;
+  if (!entry) {
+    return;
+  }
+
+  await startDownload(entry);
+}
+
+function deriveZipDownloadName(entries: VirtualFileEntry[]): string {
+  if (entries.length === 1 && entries[0]) {
+    return `${entries[0].name}.zip`;
+  }
+  return "selected-items.zip";
+}
+
+async function downloadSelectionAsZip(): Promise<void> {
+  if (!supportsCapability("download_zip")) {
+    throw new Error("Current root does not allow zip download");
+  }
+
+  if (
+    selectedEntries.value.length === 0 ||
+    (selectedEntries.value.length === 1 && selectedEntries.value[0]?.file_type !== "directory")
+  ) {
+    return;
+  }
+
+  const fallbackName = deriveZipDownloadName(selectedEntries.value);
+  const { blob, response } = await downloadVirtualSelectionAsZipResponse(
+    selectedEntries.value.map((entry) => entry.path),
+    fallbackName,
+  );
+  const fileName = deriveDownloadFileName(response, fallbackName);
+  triggerBrowserDownload(blob, fileName);
+  ui.setNotice(`Zip download started: ${fileName}`, "success");
+}
+
+async function downloadSelectionSmart(): Promise<void> {
+  if (unifiedDownloadMode.value === "file") {
+    await downloadSelection();
+    return;
+  }
+
+  if (unifiedDownloadMode.value === "zip") {
+    await downloadSelectionAsZip();
   }
 }
 
-async function openPreview(entry: FileEntry): Promise<void> {
+async function openPreview(entry: VirtualFileEntry): Promise<void> {
   if (!isPreviewableText(entry) && !isPreviewableImage(entry)) {
     return;
   }
 
-  const agentId = ensureAgentId();
   cleanupPreviewAsset();
   previewState.loading = true;
   previewState.error = "";
@@ -227,14 +328,14 @@ async function openPreview(entry: FileEntry): Promise<void> {
   try {
     if (isPreviewableImage(entry)) {
       previewState.kind = "image";
-      const { blob } = await readFileBlob(agentId, entry.path);
+      const { blob } = await readVirtualBlob(entry.path);
       previewState.imageUrl = URL.createObjectURL(blob);
       return;
     }
 
     if (isPreviewableText(entry)) {
       previewState.kind = "text";
-      previewState.text = await readFileContent(agentId, entry.path);
+      previewState.text = await readVirtualText(entry.path);
       return;
     }
 
@@ -253,7 +354,11 @@ async function previewSelection(): Promise<void> {
 }
 
 async function createFolder(): Promise<void> {
-  const agentId = ensureAgentId();
+  ensureWritableRoot("Create folder");
+  if (!supportsCapability("mkdir")) {
+    throw new Error("Current root does not allow creating directories");
+  }
+
   const folderName = (
     await ui.openPromptDialog({
       title: "New Folder",
@@ -267,20 +372,22 @@ async function createFolder(): Promise<void> {
     return;
   }
 
-  await mkdir(agentId, {
-    path: `${files.currentPath.value.replace(/\/$/, "")}/${folderName}`,
-  });
+  await mkdirVirtualPath(appendVirtualPath(files.currentPath.value, folderName));
   ui.setNotice(`Folder created: ${folderName}`, "success");
   await refreshCurrentDirectory();
 }
 
 async function renameSelection(): Promise<void> {
+  ensureWritableRoot("Rename");
+  if (!supportsCapability("rename")) {
+    throw new Error("Current root does not allow renaming");
+  }
+
   const entry = selectedEntry.value;
   if (!entry) {
     return;
   }
 
-  const agentId = ensureAgentId();
   const nextName = (
     await ui.openPromptDialog({
       title: "Rename",
@@ -294,28 +401,28 @@ async function renameSelection(): Promise<void> {
     return;
   }
 
-  await rename(agentId, {
-    path: entry.path,
-    new_name: nextName,
-    overwrite: true,
-  });
+  await renameVirtualPath(entry.path, nextName);
   ui.setNotice(`Renamed to ${nextName}`, "success");
   await refreshCurrentDirectory();
 }
 
 async function moveSelection(): Promise<void> {
+  ensureWritableRoot("Move");
+  if (!supportsCapability("move")) {
+    throw new Error("Current root does not allow moving entries");
+  }
+
   const entry = selectedEntry.value;
   if (!entry) {
     return;
   }
 
-  const agentId = ensureAgentId();
   const targetPath = (
     await ui.openPromptDialog({
       title: "Move",
-      message: `Move ${entry.name} to an absolute destination path.`,
-      initialValue: entry.path,
-      placeholder: "/absolute/path",
+      message: `Move ${entry.name} to a target virtual path.`,
+      initialValue: appendVirtualPath(files.currentPath.value, entry.name),
+      placeholder: "/agents/{agent}/{root}/path",
       confirmLabel: "Move",
     })
   )?.trim();
@@ -323,16 +430,44 @@ async function moveSelection(): Promise<void> {
     return;
   }
 
-  await move(agentId, {
-    src_path: entry.path,
-    dst_path: targetPath,
-    overwrite: true,
-  });
-  ui.setNotice(`Moved to ${targetPath}`, "success");
+  const result = await moveVirtualPath(entry.path, targetPath);
+  if ("task_id" in result) {
+    ui.setNotice(`Cross-agent copy task accepted: ${result.task_id}`, "success");
+  } else {
+    ui.setNotice(`Moved to ${targetPath}`, "success");
+  }
   await refreshCurrentDirectory();
 }
 
+async function copySelection(): Promise<void> {
+  const entry = selectedEntry.value;
+  if (!entry || entry.file_type === "directory") {
+    return;
+  }
+
+  const targetPath = (
+    await ui.openPromptDialog({
+      title: "Copy",
+      message: `Copy ${entry.name} to a target virtual path.`,
+      initialValue: appendVirtualPath(files.currentPath.value, entry.name),
+      placeholder: "/agents/{agent}/{root}/path",
+      confirmLabel: "Copy",
+    })
+  )?.trim();
+  if (!targetPath) {
+    return;
+  }
+
+  const accepted = await copyVirtualPaths([entry.path], targetPath);
+  ui.setNotice(`Copy task accepted: ${accepted.task_id}`, "success");
+}
+
 async function deleteSelection(): Promise<void> {
+  ensureWritableRoot("Delete");
+  if (!supportsCapability("delete")) {
+    throw new Error("Current root does not allow deletion");
+  }
+
   if (selectedEntries.value.length === 0) {
     return;
   }
@@ -347,12 +482,8 @@ async function deleteSelection(): Promise<void> {
     return;
   }
 
-  const agentId = ensureAgentId();
   for (const entry of selectedEntries.value) {
-    await deletePath(agentId, {
-      path: entry.path,
-      recursive: entry.file_type === "directory",
-    });
+    await deleteVirtualPath(entry.path, entry.file_type === "directory");
   }
   ui.setNotice("Delete completed", "success");
   await refreshCurrentDirectory();
@@ -364,7 +495,6 @@ async function hashSelection(): Promise<void> {
     return;
   }
 
-  const agentId = ensureAgentId();
   const algorithm =
     (
       await ui.openSelectDialog({
@@ -375,8 +505,7 @@ async function hashSelection(): Promise<void> {
         options: [...HASH_ALGORITHM_OPTIONS],
       })
     )?.trim() || "sha256";
-  const accepted = await hashFile(agentId, {
-    path: entry.path,
+  const accepted = await hashVirtualPath(entry.path, {
     algorithm,
     task_id: "",
   });
@@ -384,18 +513,22 @@ async function hashSelection(): Promise<void> {
 }
 
 async function zipSelection(): Promise<void> {
+  ensureWritableRoot("Zip");
+  if (!supportsCapability("zip")) {
+    throw new Error("Current root does not allow zip tasks");
+  }
+
   if (!files.currentPath.value || selectedEntries.value.length === 0) {
     return;
   }
 
-  const agentId = ensureAgentId();
-  const defaultTarget = `${files.currentPath.value.replace(/\/$/, "")}/archive.zip`;
+  const defaultTarget = appendVirtualPath(files.currentPath.value, "archive.zip");
   const targetPath = (
     await ui.openPromptDialog({
       title: "Zip",
       message: "Create a zip archive from the current selection.",
       initialValue: defaultTarget,
-      placeholder: "/absolute/archive.zip",
+      placeholder: "/agents/{agent}/{root}/archive.zip",
       confirmLabel: "Start",
     })
   )?.trim();
@@ -403,28 +536,30 @@ async function zipSelection(): Promise<void> {
     return;
   }
 
-  const accepted = await zipPaths(agentId, {
-    task_id: "",
-    source_paths: selectedEntries.value.map((entry) => entry.path),
-    target_path: targetPath,
-    overwrite: true,
-  });
+  const accepted = await zipVirtualPaths(
+    selectedEntries.value.map((entry) => entry.path),
+    targetPath,
+  );
   ui.setNotice(`Zip task accepted: ${accepted.task_id}`, "success");
 }
 
 async function unzipSelection(): Promise<void> {
+  ensureWritableRoot("Unzip");
+  if (!supportsCapability("unzip")) {
+    throw new Error("Current root does not allow unzip tasks");
+  }
+
   const entry = selectedEntry.value;
   if (!entry || !isZipArchive(entry) || !files.currentPath.value) {
     return;
   }
 
-  const agentId = ensureAgentId();
   const targetDir = (
     await ui.openPromptDialog({
       title: "Unzip",
-      message: `Extract ${entry.name} into a target directory.`,
+      message: `Extract ${entry.name} into a target virtual directory.`,
       initialValue: files.currentPath.value,
-      placeholder: "/absolute/target-directory",
+      placeholder: "/agents/{agent}/{root}/target-directory",
       confirmLabel: "Start",
     })
   )?.trim();
@@ -432,33 +567,32 @@ async function unzipSelection(): Promise<void> {
     return;
   }
 
-  const accepted = await unzipPath(agentId, {
-    task_id: "",
-    archive_path: entry.path,
-    target_dir: targetDir,
-    overwrite: true,
-  });
+  const accepted = await unzipVirtualPath(entry.path, targetDir);
   ui.setNotice(`Unzip task accepted: ${accepted.task_id}`, "success");
 }
 
 async function uploadIntoCurrentDirectory(fileList: FileList | null): Promise<void> {
+  ensureWritableRoot("Upload");
+  if (!supportsCapability("upload")) {
+    throw new Error("Current root does not allow upload");
+  }
+
   if (!fileList || !files.currentPath.value) {
     return;
   }
 
-  const agentId = ensureAgentId();
   for (const file of Array.from(fileList)) {
-    const targetPath = `${files.currentPath.value.replace(/\/$/, "")}/${file.name}`;
-    await uploadFile(agentId, targetPath, file);
+    const targetPath = appendVirtualPath(files.currentPath.value, file.name);
+    await uploadVirtualFile(targetPath, file);
   }
   ui.setNotice(`Uploaded ${fileList.length} file(s)`, "success");
   await refreshCurrentDirectory();
 }
 
 function openContextActionsFor(
-  entry: FileEntry,
-): Array<{ key: string; label: string; run: () => Promise<unknown> }> {
-  const actions: Array<{ key: string; label: string; run: () => Promise<unknown> }> = [];
+  entry: VirtualFileEntry,
+): Array<{ key: string; label: string; disabled?: boolean; run: () => Promise<unknown> }> {
+  const actions: Array<{ key: string; label: string; disabled?: boolean; run: () => Promise<unknown> }> = [];
 
   if (entry.file_type === "directory") {
     actions.push({
@@ -466,6 +600,13 @@ function openContextActionsFor(
       label: "Open",
       run: () => navigation.navigateToPath(entry.path),
     });
+    if (canUnifiedDownload.value) {
+      actions.push({
+        key: "download",
+        label: "Download",
+        run: downloadSelectionSmart,
+      });
+    }
   } else {
     if (isPreviewableText(entry) || isPreviewableImage(entry)) {
       actions.push({
@@ -478,51 +619,44 @@ function openContextActionsFor(
     actions.push({
       key: "hash",
       label: "Hash",
-      run: async () => {
-        const agentId = ensureAgentId();
-        const algorithm =
-          (
-            await ui.openSelectDialog({
-              title: "Calculate Hash",
-              message: `Choose the hash algorithm for ${entry.name}.`,
-              initialValue: "sha256",
-              confirmLabel: "Start",
-              options: [...HASH_ALGORITHM_OPTIONS],
-            })
-          )?.trim() || "sha256";
-        const accepted = await hashFile(agentId, {
-          path: entry.path,
-          algorithm,
-          task_id: "",
-        });
-        ui.setNotice(`Hash task accepted: ${accepted.task_id}`, "success");
-      },
+      run: hashSelection,
     });
+    if (canUnifiedDownload.value) {
+      actions.push({
+        key: "download",
+        label: "Download",
+        run: downloadSelectionSmart,
+      });
+    }
     actions.push({
-      key: "download",
-      label: "Download",
-      run: () => startDownload(entry),
+      key: "copy",
+      label: "Copy",
+      run: copySelection,
     });
   }
 
   actions.push({
     key: "rename",
     label: "Rename",
+    disabled: !supportsCapability("rename") || currentReadonly.value,
     run: renameSelection,
   });
   actions.push({
     key: "move",
     label: "Move",
+    disabled: !supportsCapability("move") || currentReadonly.value,
     run: moveSelection,
   });
   actions.push({
     key: "delete",
     label: "Delete",
+    disabled: !supportsCapability("delete") || currentReadonly.value,
     run: deleteSelection,
   });
   actions.push({
     key: "zip",
     label: "Zip",
+    disabled: !supportsCapability("zip") || currentReadonly.value,
     run: zipSelection,
   });
 
@@ -530,6 +664,7 @@ function openContextActionsFor(
     actions.push({
       key: "unzip",
       label: "Unzip",
+      disabled: !supportsCapability("unzip") || currentReadonly.value,
       run: unzipSelection,
     });
   }
@@ -542,28 +677,29 @@ export function useFileActions() {
     previewState,
     selectedEntry,
     selectedEntries,
-    isPreviewable: (entry: FileEntry | null | undefined) =>
+    isPreviewable: (entry: VirtualFileEntry | null | undefined) =>
       Boolean(entry && (isPreviewableText(entry) || isPreviewableImage(entry))),
-    canPreview: computed(() => {
-      const entry = selectedEntry.value;
-      return Boolean(entry && (isPreviewableText(entry) || isPreviewableImage(entry)));
-    }),
-    canHash: computed(() => Boolean(selectedEntry.value && selectedEntry.value.file_type !== "directory")),
-    canDownload: computed(
-      () => selectedEntries.value.some((entry) => entry.file_type !== "directory"),
-    ),
-    canRename: computed(() => selectedEntries.value.length === 1),
-    canMove: computed(() => selectedEntries.value.length === 1),
-    canDelete: computed(() => selectedEntries.value.length > 0),
-    canZip: computed(() => selectedEntries.value.length > 0),
-    canUnzip: computed(() => Boolean(selectedEntry.value && isZipArchive(selectedEntry.value))),
+    canPreview,
+    canHash,
+    unifiedDownloadMode,
+    canUnifiedDownload,
+    unifiedDownloadTooltip,
+    canUpload,
+    canCreateFolder,
+    canRename,
+    canMove,
+    canCopy,
+    canDelete,
+    canZip,
+    canUnzip,
     previewSelection,
     openPreview,
-    downloadSelection,
+    downloadSelectionSmart,
     startDownload,
     createFolder,
     renameSelection,
     moveSelection,
+    copySelection,
     deleteSelection,
     hashSelection,
     zipSelection,

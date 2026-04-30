@@ -1,79 +1,84 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import onekeyFilesLogoUrl from "@/assets/onekey-files-logo.svg";
 import ActionIcon from "@/components/actionbar/ActionIcon.vue";
 import ToastStack from "@/components/feedback/ToastStack.vue";
 import TooltipAnchor from "@/components/feedback/TooltipAnchor.vue";
 import TooltipHost from "@/components/feedback/TooltipHost.vue";
+import HeaderUserMenu from "@/components/shell/HeaderUserMenu.vue";
+import PathBarBody from "@/components/pathbar/PathBarBody.vue";
 import { useAuth } from "@/composables/useAuth";
-import { useAgentsStore } from "@/stores/agents";
-import { useNavigationStore } from "@/stores/navigation";
+import { useTasksStore } from "@/stores/tasks";
 import { useUiStore } from "@/stores/ui";
 
 const auth = useAuth();
-const agents = useAgentsStore();
-const navigation = useNavigationStore();
+const tasks = useTasksStore();
 const ui = useUiStore();
 
-async function handleLogoutClick(): Promise<void> {
-  await auth.logout();
-}
-
-async function handleAgentChange(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement;
-  const agentId = select.value;
-  if (!agentId || agentId === agents.selectedAgentId.value) {
-    return;
+const tasksButtonLabel = computed(() => {
+  if (tasks.failedTaskCount.value > 0) {
+    return `Tasks · ${tasks.failedTaskCount.value} failed`;
   }
+  if (tasks.activeTaskCount.value > 0) {
+    return `Tasks · ${tasks.activeTaskCount.value} active`;
+  }
+  return `Tasks · ${tasks.taskCount.value} total`;
+});
 
-  await navigation.navigateToAgent(agentId);
-}
+const tasksButtonClass = computed(() => {
+  if (tasks.failedTaskCount.value > 0) {
+    return "icon-button icon-button--danger";
+  }
+  if (tasks.activeTaskCount.value > 0) {
+    return "icon-button icon-button--accent";
+  }
+  return "icon-button";
+});
 </script>
 
 <template>
   <div class="app-shell-frame">
     <header class="shell-header">
-      <div class="shell-header-leading">
-        <strong class="shell-wordmark">Onekey Files</strong>
-        <label class="header-agent-select-shell">
-          <select
-            class="header-agent-select"
-            :disabled="agents.loading.value || navigation.navigationPending.value || agents.agents.value.length === 0"
-            :value="agents.selectedAgentId.value"
-            aria-label="Current Agent"
-            @change="handleAgentChange"
-          >
-            <option v-if="agents.agents.value.length === 0" value="">No agent</option>
-            <option v-for="agent in agents.agents.value" :key="agent.agent_id" :value="agent.agent_id">
-              {{ agent.display_name }}
-            </option>
-          </select>
-        </label>
-      </div>
-      <div class="session-chip">
-        <div class="session-copy">
-          <span class="session-label">{{ auth.authEnabled.value ? "Signed in" : "Open mode" }}</span>
-          <strong class="session-value">{{ auth.displayUsername.value }}</strong>
+      <div class="shell-topbar-main">
+        <div class="shell-header-leading">
+          <img alt="" aria-hidden="true" class="shell-logo" :src="onekeyFilesLogoUrl" />
+          <strong class="shell-wordmark">OneKey Files</strong>
         </div>
-        <TooltipAnchor v-if="auth.authEnabled.value" label="Log Out" :disabled="auth.loginPending.value">
-          <button
-            class="icon-button icon-button--accent"
-            type="button"
-            aria-label="Log Out"
-            :disabled="auth.loginPending.value"
-            @click="handleLogoutClick"
-          >
-            <ActionIcon name="logout" />
-          </button>
-        </TooltipAnchor>
-        <TooltipAnchor label="Settings">
-          <button
-            class="icon-button"
-            type="button"
-            aria-label="Settings"
-            @click="ui.openSettingsDialog()"
-          >
-            <ActionIcon name="settings" />
-          </button>
-        </TooltipAnchor>
+        <div class="session-chip">
+          <div v-if="!auth.authEnabled.value" class="session-copy">
+            <span class="session-label">Open mode</span>
+            <strong class="session-value">{{ auth.displayUsername.value }}</strong>
+          </div>
+          <div class="session-actions">
+            <TooltipAnchor :label="tasksButtonLabel">
+              <button
+                :class="tasksButtonClass"
+                type="button"
+                aria-label="Tasks"
+                @click="ui.toggleTasksPanel()"
+              >
+                <ActionIcon name="tasks" />
+                <span v-if="tasks.taskCount.value > 0" class="icon-button-badge">
+                  {{ tasks.activeTaskCount.value || tasks.failedTaskCount.value || tasks.taskCount.value }}
+                </span>
+              </button>
+            </TooltipAnchor>
+            <HeaderUserMenu v-if="auth.authEnabled.value" />
+            <TooltipAnchor v-else label="Settings">
+              <button
+                class="icon-button"
+                type="button"
+                aria-label="Settings"
+                @click="ui.openSettingsDialog()"
+              >
+                <ActionIcon name="settings" />
+              </button>
+            </TooltipAnchor>
+          </div>
+        </div>
+      </div>
+      <div class="shell-topbar-nav">
+        <PathBarBody />
       </div>
     </header>
 

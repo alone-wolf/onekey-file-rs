@@ -17,6 +17,7 @@ export const KNOWN_EVENT_KINDS: KnownServerEventKind[] = [
   "agent.status.changed",
   "task.seeded",
   "task.status",
+  "task.status.changed",
   "task.error",
   "transfer.progress",
 ];

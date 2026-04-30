@@ -48,6 +48,20 @@ pub struct AgentNode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ManagedRoot {
+    pub root_id: String,
+    pub agent_id: String,
+    pub alias: String,
+    pub display_name: String,
+    pub real_path: String,
+    pub virtual_path_prefix: String,
+    pub readonly: bool,
+    pub visible: bool,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileEntry {
     pub path: String,
     pub name: String,
@@ -77,6 +91,14 @@ pub struct TaskSummary {
     pub status: String,
     pub path: Option<String>,
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_virtual_paths: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_virtual_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
     pub updated_at: OffsetDateTime,

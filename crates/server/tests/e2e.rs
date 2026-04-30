@@ -1,10 +1,10 @@
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Once, time::Duration};
+use std::{
+    collections::HashMap, io::Read, net::SocketAddr, path::PathBuf, sync::Once, time::Duration,
+};
 
 use futures::{SinkExt, StreamExt};
 use onekey_files_agent::{config::AgentConfig, runtime::AgentRuntime};
-use onekey_files_common::{
-    AgentNode, AppConfigResponse, CurrentUser, ErrorCode, LoginResponse,
-};
+use onekey_files_common::{AgentNode, AppConfigResponse, CurrentUser, ErrorCode, LoginResponse};
 use onekey_files_server::{
     app,
     config::{AuthConfig, ServerConfig, WebAuthConfig},
@@ -15,6 +15,7 @@ use reqwest::Client;
 use tempfile::tempdir;
 use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
+use zip::ZipArchive;
 
 static INIT: Once = Once::new();
 
@@ -37,6 +38,7 @@ async fn end_to_end_remote_file_flow() {
     std::fs::write(root.join("hello.txt"), b"hello world").expect("seed file");
     std::fs::create_dir_all(root.join("docs")).expect("docs dir");
     std::fs::write(root.join("docs/note.txt"), b"from docs").expect("note file");
+    std::fs::write(root.join(".secret.log"), b"hidden log").expect("hidden file");
 
     let (server_addr, _server_state, server_tx, server_handle) = spawn_server().await;
     let (agent_tx, agent_handle) =
@@ -77,6 +79,120 @@ async fn end_to_end_remote_file_flow() {
             .iter()
             .any(|entry| entry["name"] == "hello.txt")
     );
+
+    let search_non_recursive = client
+        .post(format!("{base}/api/files/search"))
+        .json(&serde_json::json!({
+            "agent_id": "agent-e2e-01",
+            "base_path": root_path,
+            "recursive": false,
+            "name": "note",
+            "name_match_mode": "contains",
+            "file_types": ["file"],
+            "extensions": [],
+            "size_min": null,
+            "size_max": null,
+            "modified_after": null,
+            "modified_before": null,
+            "include_hidden": false,
+            "case_sensitive": false,
+            "limit": 500
+        }))
+        .send()
+        .await
+        .expect("search non recursive")
+        .error_for_status()
+        .expect("search non recursive ok")
+        .json::<serde_json::Value>()
+        .await
+        .expect("search non recursive json");
+    assert_eq!(search_non_recursive["total"], 0);
+
+    let search_recursive = client
+        .post(format!("{base}/api/files/search"))
+        .json(&serde_json::json!({
+            "agent_id": "agent-e2e-01",
+            "base_path": root.to_string_lossy().to_string(),
+            "recursive": true,
+            "name": "note",
+            "name_match_mode": "contains",
+            "file_types": ["file"],
+            "extensions": ["txt"],
+            "size_min": null,
+            "size_max": null,
+            "modified_after": null,
+            "modified_before": null,
+            "include_hidden": false,
+            "case_sensitive": false,
+            "limit": 500
+        }))
+        .send()
+        .await
+        .expect("search recursive")
+        .error_for_status()
+        .expect("search recursive ok")
+        .json::<serde_json::Value>()
+        .await
+        .expect("search recursive json");
+    assert_eq!(search_recursive["total"], 1);
+    assert_eq!(search_recursive["items"][0]["name"], "note.txt");
+
+    let search_hidden_excluded = client
+        .post(format!("{base}/api/files/search"))
+        .json(&serde_json::json!({
+            "agent_id": "agent-e2e-01",
+            "base_path": root.to_string_lossy().to_string(),
+            "recursive": true,
+            "name": ".secret",
+            "name_match_mode": "prefix",
+            "file_types": ["file"],
+            "extensions": ["log"],
+            "size_min": null,
+            "size_max": null,
+            "modified_after": null,
+            "modified_before": null,
+            "include_hidden": false,
+            "case_sensitive": false,
+            "limit": 500
+        }))
+        .send()
+        .await
+        .expect("search hidden excluded")
+        .error_for_status()
+        .expect("search hidden excluded ok")
+        .json::<serde_json::Value>()
+        .await
+        .expect("search hidden excluded json");
+    assert_eq!(search_hidden_excluded["total"], 0);
+
+    let search_hidden_included = client
+        .post(format!("{base}/api/files/search"))
+        .json(&serde_json::json!({
+            "agent_id": "agent-e2e-01",
+            "base_path": root.to_string_lossy().to_string(),
+            "recursive": true,
+            "name": ".secret",
+            "name_match_mode": "prefix",
+            "file_types": ["file"],
+            "extensions": ["log"],
+            "size_min": null,
+            "size_max": null,
+            "modified_after": null,
+            "modified_before": null,
+            "include_hidden": true,
+            "case_sensitive": false,
+            "limit": 500
+        }))
+        .send()
+        .await
+        .expect("search hidden included")
+        .error_for_status()
+        .expect("search hidden included ok")
+        .json::<serde_json::Value>()
+        .await
+        .expect("search hidden included json");
+    assert_eq!(search_hidden_included["total"], 1);
+    assert_eq!(search_hidden_included["items"][0]["name"], ".secret.log");
 
     let stat = client
         .get(format!(
@@ -238,6 +354,41 @@ async fn end_to_end_remote_file_flow() {
         .expect("download body");
     assert_eq!(downloaded.as_ref(), b"uploaded through relay");
 
+    let downloaded_zip = client
+        .post(format!("{base}/api/agents/agent-e2e-01/file/download-zip"))
+        .json(&serde_json::json!({
+            "source_paths": [
+                root.join("created").to_string_lossy().to_string(),
+                root.join("uploaded.txt").to_string_lossy().to_string()
+            ],
+            "download_name": "selected-items.zip"
+        }))
+        .send()
+        .await
+        .expect("download zip")
+        .error_for_status()
+        .expect("download zip ok")
+        .bytes()
+        .await
+        .expect("download zip body");
+    let mut zip =
+        ZipArchive::new(std::io::Cursor::new(downloaded_zip.to_vec())).expect("zip archive");
+    assert!(zip.by_name("created/").is_ok());
+    {
+        let mut moved = zip.by_name("created/hello-moved.txt").expect("moved file");
+        let mut moved_text = String::new();
+        moved.read_to_string(&mut moved_text).expect("read moved");
+        assert_eq!(moved_text, "hello world");
+    }
+    {
+        let mut uploaded = zip.by_name("uploaded.txt").expect("uploaded file");
+        let mut uploaded_text = String::new();
+        uploaded
+            .read_to_string(&mut uploaded_text)
+            .expect("read uploaded");
+        assert_eq!(uploaded_text, "uploaded through relay");
+    }
+
     let zip_response = client
         .post(format!("{base}/api/agents/agent-e2e-01/file/zip"))
         .json(&serde_json::json!({
@@ -283,6 +434,21 @@ async fn end_to_end_remote_file_flow() {
         .expect("homepage")
         .error_for_status()
         .expect("homepage ok")
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .expect("homepage content type")
+        .to_str()
+        .expect("homepage content type str")
+        .to_string();
+    assert!(homepage.contains("text/html"));
+
+    let homepage = client
+        .get(format!("{base}/"))
+        .send()
+        .await
+        .expect("homepage")
+        .error_for_status()
+        .expect("homepage ok")
         .text()
         .await
         .expect("homepage text");
@@ -296,12 +462,43 @@ async fn end_to_end_remote_file_flow() {
         .await
         .expect("app.js")
         .error_for_status()
-        .expect("app.js ok")
-        .text()
-        .await
-        .expect("js text");
+        .expect("app.js ok");
+    assert_eq!(
+        js.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .expect("app.js content type")
+            .to_str()
+            .expect("app.js content type str"),
+        "text/javascript; charset=utf-8"
+    );
+    let js = js.text().await.expect("js text");
     assert!(js.contains("loadAgents"));
     assert!(js.contains("openPreview"));
+
+    let css = client
+        .get(format!("{base}/style.css"))
+        .send()
+        .await
+        .expect("style.css")
+        .error_for_status()
+        .expect("style.css ok");
+    assert_eq!(
+        css.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .expect("style.css content type")
+            .to_str()
+            .expect("style.css content type str"),
+        "text/css; charset=utf-8"
+    );
+    let css = css.text().await.expect("css text");
+    assert!(css.contains("button"));
+
+    let missing_asset = client
+        .get(format!("{base}/assets/does-not-exist.txt"))
+        .send()
+        .await
+        .expect("missing asset");
+    assert_eq!(missing_asset.status(), reqwest::StatusCode::NOT_FOUND);
 
     let preview = client
         .get(format!(
@@ -335,6 +532,89 @@ async fn end_to_end_remote_file_flow() {
         invalid_json["code"],
         serde_json::json!(ErrorCode::InvalidPath)
     );
+
+    let _ = agent_tx.send(true);
+    let _ = server_tx.send(true);
+    agent_handle.await.expect("agent join").expect("agent ok");
+    server_handle
+        .await
+        .expect("server join")
+        .expect("server ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn end_to_end_download_preserves_utf8_file_names() {
+    init_tracing();
+
+    let workspace = tempdir().expect("tempdir");
+    let root = workspace.path().join("agent-root");
+    std::fs::create_dir_all(&root).expect("root dir");
+    std::fs::write(root.join("录音.txt"), "voice note").expect("seed utf8 file");
+
+    let (server_addr, _server_state, server_tx, server_handle) = spawn_server().await;
+    let (agent_tx, agent_handle) =
+        spawn_agent(server_addr, root.clone(), "agent-e2e-utf8", None).await;
+    let client = Client::new();
+    let base = format!("http://{server_addr}");
+
+    wait_for_agent(&client, &base, "agent-e2e-utf8", None).await;
+
+    let download_response = client
+        .get(format!(
+            "{base}/api/agents/agent-e2e-utf8/file/download?path={}",
+            urlencoding::encode(&root.join("录音.txt").to_string_lossy())
+        ))
+        .send()
+        .await
+        .expect("download utf8 file")
+        .error_for_status()
+        .expect("download utf8 file ok");
+    let disposition = download_response
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .expect("download disposition")
+        .to_str()
+        .expect("download disposition str")
+        .to_string();
+    assert!(disposition.contains("filename=\"__.txt\""));
+    assert!(disposition.contains("filename*=UTF-8''%E5%BD%95%E9%9F%B3.txt"));
+    let downloaded = download_response
+        .bytes()
+        .await
+        .expect("download utf8 file body");
+    assert_eq!(downloaded.as_ref(), b"voice note");
+
+    let zip_response = client
+        .post(format!(
+            "{base}/api/agents/agent-e2e-utf8/file/download-zip"
+        ))
+        .json(&serde_json::json!({
+            "source_paths": [root.join("录音.txt").to_string_lossy().to_string()],
+            "download_name": "录音.zip"
+        }))
+        .send()
+        .await
+        .expect("download utf8 zip")
+        .error_for_status()
+        .expect("download utf8 zip ok");
+    let zip_disposition = zip_response
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .expect("zip disposition")
+        .to_str()
+        .expect("zip disposition str")
+        .to_string();
+    assert!(zip_disposition.contains("filename=\"__.zip\""));
+    assert!(zip_disposition.contains("filename*=UTF-8''%E5%BD%95%E9%9F%B3.zip"));
+    let zip_bytes = zip_response.bytes().await.expect("download utf8 zip body");
+    let mut zip =
+        ZipArchive::new(std::io::Cursor::new(zip_bytes.to_vec())).expect("utf8 zip archive");
+    let mut entry = zip.by_name("录音.txt").expect("utf8 zip entry");
+    let mut text = String::new();
+    entry
+        .read_to_string(&mut text)
+        .expect("read utf8 zip entry");
+    assert_eq!(text, "voice note");
 
     let _ = agent_tx.send(true);
     let _ = server_tx.send(true);

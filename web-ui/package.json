@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:dist": "npm run typecheck && vite build --mode production --emptyOutDir",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@floating-ui/vue": "^1.1.11",
     "lucide-vue-next": "^1.0.0",
     "vue": "^3.5.13"
   },

@@ -1,11 +1,19 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use jsonwebtoken::{DecodingKey, EncodingKey};
 use onekey_files_common::{
-    AgentNode, AgentRegisterPayload, AgentStatus, ApiError, Endpoint, Envelope, ErrorCode,
-    TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TaskSummary, TransferChunk, kinds,
+    AgentNode, AgentRegisterPayload, AgentStatus, ApiError, CopyRequest, DownloadAcceptResponse,
+    DownloadStartRequest, Endpoint, Envelope, ErrorCode, FileOperationResponse, ManagedRoot,
+    TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TaskSummary, TransferChunk,
+    UploadEndRequest, UploadStartRequest, kinds,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -16,7 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     config::{AuthConfig, ServerConfig, WebAuthConfig},
-    event::ServerEvent,
+    event::{AcceptedTaskResponse, ServerEvent},
     task_history,
 };
 
@@ -239,6 +247,28 @@ impl AppState {
         agents
     }
 
+    pub async fn list_roots(&self) -> Vec<ManagedRoot> {
+        let agents = self.list_agents().await;
+        let mut roots = agents
+            .iter()
+            .flat_map(build_managed_roots)
+            .filter(|root| root.visible)
+            .collect::<Vec<_>>();
+        roots.sort_by(|left, right| {
+            left.agent_id
+                .cmp(&right.agent_id)
+                .then_with(|| left.alias.cmp(&right.alias))
+        });
+        roots
+    }
+
+    pub async fn get_root(&self, root_id: &str) -> Option<ManagedRoot> {
+        self.list_roots()
+            .await
+            .into_iter()
+            .find(|root| root.root_id == root_id)
+    }
+
     pub async fn list_tasks(&self) -> Vec<TaskSummary> {
         let mut tasks = self
             .inner
@@ -254,6 +284,219 @@ impl AppState {
 
     pub async fn get_task(&self, task_id: &str) -> Option<TaskSummary> {
         self.inner.tasks.read().await.get(task_id).cloned()
+    }
+
+    pub async fn copy_virtual_paths(
+        &self,
+        payload: CopyRequest,
+    ) -> onekey_files_common::Result<AcceptedTaskResponse> {
+        let source_virtual_path = payload
+            .source_virtual_paths
+            .first()
+            .cloned()
+            .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "source path is required"))?;
+        let source = self.resolve_virtual_path(&source_virtual_path).await?;
+        let target = self
+            .resolve_virtual_path(&payload.target_virtual_path)
+            .await?;
+
+        if source.agent_id == target.agent_id && source.real_path == target.real_path {
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "source and target path must be different",
+            ));
+        }
+
+        if target.root.readonly {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "target root is readonly",
+            ));
+        }
+
+        if !target
+            .root
+            .capabilities
+            .iter()
+            .any(|capability| capability == "upload")
+        {
+            return Err(ApiError::new(
+                ErrorCode::UnsupportedOperation,
+                "target root does not allow upload",
+            ));
+        }
+
+        let task_id = Uuid::new_v4().to_string();
+        let transfer_id = Uuid::new_v4().to_string();
+
+        self.seed_task_summary(TaskSummary {
+            task_id: task_id.clone(),
+            agent_id: target.agent_id.clone(),
+            kind: "fs.copy".to_string(),
+            status: "accepted".to_string(),
+            path: Some(target.real_path.clone()),
+            message: Some("copy accepted".to_string()),
+            source_agent_id: Some(source.agent_id.clone()),
+            target_agent_id: Some(target.agent_id.clone()),
+            source_virtual_paths: Some(payload.source_virtual_paths.clone()),
+            target_virtual_path: Some(payload.target_virtual_path.clone()),
+            result: None,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await;
+
+        self.store_task_status(TaskStatusPayload {
+            task_id: task_id.clone(),
+            kind: "fs.copy".to_string(),
+            status: TaskStatusValue::Running,
+            path: Some(target.real_path.clone()),
+            message: Some("copy running".to_string()),
+            error: None,
+            result: None,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await;
+
+        let mut download_rx = self.register_download_stream(transfer_id.clone()).await;
+
+        let upload_start = UploadStartRequest {
+            task_id: task_id.clone(),
+            transfer_id: transfer_id.clone(),
+            path: target.real_path.clone(),
+            overwrite: payload.overwrite,
+        };
+        if let Err(error) = self
+            .send_request_typed::<_, FileOperationResponse>(
+                &target.agent_id,
+                kinds::TRANSFER_UPLOAD_START,
+                &upload_start,
+            )
+            .await
+        {
+            self.remove_download_stream(&transfer_id).await;
+            self.fail_task(&task_id, error.clone()).await;
+            return Err(error);
+        }
+
+        let download_start = DownloadStartRequest {
+            task_id: task_id.clone(),
+            transfer_id: transfer_id.clone(),
+            path: source.real_path.clone(),
+        };
+        if let Err(error) = self
+            .send_request_typed::<_, DownloadAcceptResponse>(
+                &source.agent_id,
+                kinds::TRANSFER_DOWNLOAD_START,
+                &download_start,
+            )
+            .await
+        {
+            self.remove_download_stream(&transfer_id).await;
+            self.fail_task(&task_id, error.clone()).await;
+            return Err(error);
+        }
+
+        let mut seq = 0_u64;
+        while let Some(next) = download_rx.recv().await {
+            let bytes = next?;
+            let chunk = TransferChunk {
+                transfer_id: transfer_id.clone(),
+                seq,
+                eof: false,
+                data: STANDARD.encode(bytes.as_ref()),
+            };
+            seq += 1;
+            let envelope = Envelope::new(
+                Endpoint::Server,
+                Endpoint::Agent,
+                kinds::TRANSFER_UPLOAD_CHUNK,
+                &chunk,
+            );
+            if let Err(error) = self
+                .send_envelope_to_agent(&target.agent_id, envelope)
+                .await
+            {
+                self.fail_task(&task_id, error.clone()).await;
+                return Err(error);
+            }
+        }
+
+        let upload_end = UploadEndRequest {
+            task_id: task_id.clone(),
+            transfer_id,
+        };
+        let envelope = Envelope::new(
+            Endpoint::Server,
+            Endpoint::Agent,
+            kinds::TRANSFER_UPLOAD_END,
+            &upload_end,
+        );
+        if let Err(error) = self
+            .send_envelope_to_agent(&target.agent_id, envelope)
+            .await
+        {
+            self.fail_task(&task_id, error.clone()).await;
+            return Err(error);
+        }
+
+        if let Err(error) = self
+            .wait_for_task(&task_id, self.config().request_timeout * 3)
+            .await
+        {
+            self.fail_task(&task_id, error.clone()).await;
+            return Err(error);
+        }
+
+        Ok(AcceptedTaskResponse {
+            task_id,
+            status: "accepted".to_string(),
+        })
+    }
+
+    pub async fn resolve_virtual_path(
+        &self,
+        virtual_path: &str,
+    ) -> onekey_files_common::Result<ResolvedVirtualPath> {
+        let normalized = normalize_virtual_path(virtual_path);
+        let parts = normalized
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+
+        if parts.len() < 3 || parts[0] != "agents" {
+            return Err(ApiError::new(
+                ErrorCode::InvalidPath,
+                "virtual path must match /agents/{agent_id}/{root_alias}/...",
+            ));
+        }
+
+        let agent_id = parts[1].to_string();
+        let root_alias = parts[2];
+        let root = self
+            .list_roots()
+            .await
+            .into_iter()
+            .find(|item| item.agent_id == agent_id && item.alias == root_alias)
+            .ok_or_else(|| ApiError::new(ErrorCode::FileNotFound, "root not found"))?;
+
+        let relative_path = if parts.len() > 3 {
+            parts[3..].join("/")
+        } else {
+            String::new()
+        };
+        let real_path = if relative_path.is_empty() {
+            root.real_path.clone()
+        } else {
+            format!("{}/{}", root.real_path.trim_end_matches('/'), relative_path)
+        };
+
+        Ok(ResolvedVirtualPath {
+            agent_id,
+            root,
+            relative_path,
+            real_path,
+            virtual_path: normalized,
+        })
     }
 
     pub async fn register_agent(
@@ -700,6 +943,7 @@ impl AppState {
                     }
                 }
                 self.broadcast_event(kinds::TASK_STATUS, &payload);
+                self.broadcast_event(kinds::TASK_STATUS_CHANGED, &payload);
                 Ok(None)
             }
             kinds::TASK_ERROR => {
@@ -748,30 +992,38 @@ impl AppState {
     }
 
     pub async fn seed_task(&self, task_id: &str, agent_id: &str, kind: &str, path: Option<String>) {
-        let log_path = path.clone();
-        let summary = TaskSummary {
+        self.seed_task_summary(TaskSummary {
             task_id: task_id.to_string(),
             agent_id: agent_id.to_string(),
             kind: kind.to_string(),
             status: "accepted".to_string(),
             path,
             message: None,
+            source_agent_id: None,
+            target_agent_id: None,
+            source_virtual_paths: None,
+            target_virtual_path: None,
             result: None,
             updated_at: OffsetDateTime::now_utc(),
-        };
+        })
+        .await;
+    }
+
+    pub async fn seed_task_summary(&self, summary: TaskSummary) {
+        let log_path = summary.path.clone();
         self.inner
             .tasks
             .write()
             .await
-            .insert(task_id.to_string(), summary.clone());
+            .insert(summary.task_id.clone(), summary.clone());
         self.persist_task_summary(&summary);
         info!(
             component = "server",
             event = "task.seeded",
             outcome = "accepted",
-            task_id = %task_id,
-            agent_id = %agent_id,
-            kind = %kind,
+            task_id = %summary.task_id,
+            agent_id = %summary.agent_id,
+            kind = %summary.kind,
             path = log_path.as_deref(),
             "task seeded"
         );
@@ -855,6 +1107,18 @@ impl AppState {
                 .clone()
                 .or_else(|| existing.as_ref().and_then(|item| item.path.clone())),
             message: payload.message.clone(),
+            source_agent_id: existing
+                .as_ref()
+                .and_then(|item| item.source_agent_id.clone()),
+            target_agent_id: existing
+                .as_ref()
+                .and_then(|item| item.target_agent_id.clone()),
+            source_virtual_paths: existing
+                .as_ref()
+                .and_then(|item| item.source_virtual_paths.clone()),
+            target_virtual_path: existing
+                .as_ref()
+                .and_then(|item| item.target_virtual_path.clone()),
             result: payload
                 .result
                 .clone()
@@ -893,6 +1157,15 @@ impl AppState {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ResolvedVirtualPath {
+    pub agent_id: String,
+    pub root: ManagedRoot,
+    pub relative_path: String,
+    pub real_path: String,
+    pub virtual_path: String,
+}
+
 impl RuntimeAuthState {
     fn new(config: &AuthConfig) -> Self {
         let secret = generate_runtime_jwt_secret();
@@ -911,6 +1184,140 @@ fn generate_runtime_jwt_secret() -> Vec<u8> {
         secret.extend_from_slice(Uuid::new_v4().as_bytes());
     }
     secret
+}
+
+fn build_managed_roots(agent: &AgentNode) -> Vec<ManagedRoot> {
+    let mut paths = agent.root_dirs.clone();
+    paths.sort();
+
+    let mut alias_counts = HashMap::<String, usize>::new();
+    paths
+        .into_iter()
+        .map(|real_path| {
+            let normalized_real_path = normalize_real_path(&real_path);
+            let base_alias = root_alias_base(&normalized_real_path);
+            let count = alias_counts.entry(base_alias.clone()).or_insert(0);
+            *count += 1;
+            let alias = if *count == 1 {
+                base_alias
+            } else {
+                format!("{base_alias}-{}", *count)
+            };
+            ManagedRoot {
+                root_id: build_root_id(&agent.agent_id, &normalized_real_path),
+                agent_id: agent.agent_id.clone(),
+                alias: alias.clone(),
+                display_name: root_display_name(&normalized_real_path),
+                real_path: normalized_real_path,
+                virtual_path_prefix: format!("/agents/{}/{}", agent.agent_id, alias),
+                readonly: !has_any_write_capability(&agent.capabilities),
+                visible: true,
+                capabilities: agent.capabilities.clone(),
+            }
+        })
+        .collect()
+}
+
+fn build_root_id(agent_id: &str, real_path: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    normalize_real_path(real_path).hash(&mut hasher);
+    format!("{}-{:016x}", slug_token(agent_id), hasher.finish())
+}
+
+fn root_alias_base(real_path: &str) -> String {
+    let base_name = Path::new(real_path)
+        .file_name()
+        .and_then(|item| item.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            if real_path == "/" {
+                "root"
+            } else {
+                real_path
+                    .trim_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("root")
+            }
+        });
+    let slug = slug_token(base_name);
+    if slug.is_empty() {
+        "root".to_string()
+    } else {
+        slug
+    }
+}
+
+fn root_display_name(real_path: &str) -> String {
+    if real_path == "/" {
+        "/".to_string()
+    } else {
+        Path::new(real_path)
+            .file_name()
+            .and_then(|item| item.to_str())
+            .filter(|value| !value.is_empty())
+            .unwrap_or(real_path)
+            .to_string()
+    }
+}
+
+fn slug_token(value: &str) -> String {
+    let mut slug = String::new();
+    let mut previous_dash = false;
+    for ch in value.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            slug.push(lower);
+            previous_dash = false;
+        } else if !previous_dash {
+            slug.push('-');
+            previous_dash = true;
+        }
+    }
+    slug.trim_matches('-').to_string()
+}
+
+fn normalize_real_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return "/".to_string();
+    }
+
+    let replaced = trimmed.replace('\\', "/");
+    let segments = replaced
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    let has_drive = segments
+        .first()
+        .map(|segment| segment.ends_with(':'))
+        .unwrap_or(false);
+
+    if trimmed.starts_with('/') {
+        format!("/{}", segments.join("/"))
+    } else if has_drive {
+        segments.join("/")
+    } else {
+        format!("/{}", segments.join("/"))
+    }
+}
+
+fn normalize_virtual_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let segments = trimmed
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    format!("/{}", segments.join("/"))
+}
+
+fn has_any_write_capability(capabilities: &[String]) -> bool {
+    capabilities.iter().any(|capability| {
+        matches!(
+            capability.as_str(),
+            "mkdir" | "rename" | "move" | "delete" | "upload" | "zip" | "unzip"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -955,6 +1362,10 @@ mod tests {
             status: "completed".to_string(),
             path: Some("/tmp/restored.bin".to_string()),
             message: Some("done".to_string()),
+            source_agent_id: None,
+            target_agent_id: None,
+            source_virtual_paths: None,
+            target_virtual_path: None,
             result: Some(json!({"sha256": "restored"})),
             updated_at: OffsetDateTime::from_unix_timestamp(10).unwrap(),
         });

@@ -1,28 +1,28 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { useAuth } from "@/composables/useAuth";
 import { EventSocketClient } from "@/ws/client";
-import { useAgentsStore } from "@/stores/agents";
 import { useFilesStore } from "@/stores/files";
 import {
   NAVIGATION_HISTORY_SILENT,
   useNavigationStore,
 } from "@/stores/navigation";
+import { useResourcesStore } from "@/stores/resources";
 import { useTasksStore } from "@/stores/tasks";
 import { useUiStore } from "@/stores/ui";
 import type { KnownServerEvent } from "@/types/domain";
 
 export function useTaskEvents() {
   const auth = useAuth();
-  const agents = useAgentsStore();
   const files = useFilesStore();
   const navigation = useNavigationStore();
+  const resources = useResourcesStore();
   const tasks = useTasksStore();
   const ui = useUiStore();
 
   const client = new EventSocketClient({
     getToken: () => auth.token.value || null,
     onEvent: (event) => {
-      void handleServerEvent(event, agents, files, navigation, tasks, ui);
+      void handleServerEvent(event, resources, files, navigation, tasks, ui);
     },
     onUnauthorized: () => {
       auth.handleUnauthorized();
@@ -46,7 +46,7 @@ export function useTaskEvents() {
 
 async function handleServerEvent(
   event: KnownServerEvent,
-  agents: ReturnType<typeof useAgentsStore>,
+  resources: ReturnType<typeof useResourcesStore>,
   files: ReturnType<typeof useFilesStore>,
   navigation: ReturnType<typeof useNavigationStore>,
   tasks: ReturnType<typeof useTasksStore>,
@@ -54,12 +54,13 @@ async function handleServerEvent(
 ): Promise<void> {
   switch (event.kind) {
     case "agent.status.changed":
-      agents.applyAgentUpdate(event.payload);
+      resources.applyAgentUpdate(event.payload);
       break;
     case "task.seeded":
       tasks.applyTaskSummary(event.payload);
       break;
     case "task.status":
+    case "task.status.changed":
       tasks.applyTaskStatus(event.payload);
       if (event.payload.status === "completed") {
         ui.pushToast(

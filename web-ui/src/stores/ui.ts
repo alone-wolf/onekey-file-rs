@@ -1,6 +1,6 @@
 import { reactive, readonly, toRefs } from "vue";
 import { usePreferencesStore } from "@/stores/preferences";
-import type { FileEntry } from "@/types/api";
+import type { VirtualFileEntry } from "@/types/resources";
 
 const preferences = usePreferencesStore();
 
@@ -25,15 +25,16 @@ interface ToastItem {
 }
 
 const state = reactive({
-  treeViewPanelCollapsed: false,
+  treeViewPanelVisible: preferences.treeViewPanelVisible.value,
   tasksPanelCollapsed: true,
   previewPanelVisible: preferences.previewPanelVisible.value,
   settingsDialogOpen: false,
+  advancedSearchDialogOpen: false,
   contextMenu: {
     open: false,
     x: 0,
     y: 0,
-    entry: null as FileEntry | null,
+    entry: null as VirtualFileEntry | null,
   },
   notice: {
     kind: "info" as "info" | "error" | "success",
@@ -42,8 +43,7 @@ const state = reactive({
   tooltip: {
     open: false,
     label: "",
-    x: 0,
-    y: 0,
+    anchorEl: null as HTMLElement | null,
   },
   toasts: [] as ToastItem[],
   dialog: {
@@ -66,7 +66,12 @@ let nextToastId = 1;
 const toastTimers = new Map<number, ReturnType<typeof window.setTimeout>>();
 
 function toggleTreeViewPanel(): void {
-  state.treeViewPanelCollapsed = !state.treeViewPanelCollapsed;
+  setTreeViewPanelVisible(!state.treeViewPanelVisible);
+}
+
+function setTreeViewPanelVisible(visible: boolean): void {
+  state.treeViewPanelVisible = visible;
+  preferences.setTreeViewPanelVisible(visible);
 }
 
 function toggleTasksPanel(): void {
@@ -96,7 +101,17 @@ function closeSettingsDialog(): void {
   hideTooltip();
 }
 
-function openContextMenu(entry: FileEntry, x: number, y: number): void {
+function openAdvancedSearchDialog(): void {
+  state.advancedSearchDialogOpen = true;
+  hideTooltip();
+}
+
+function closeAdvancedSearchDialog(): void {
+  state.advancedSearchDialogOpen = false;
+  hideTooltip();
+}
+
+function openContextMenu(entry: VirtualFileEntry, x: number, y: number): void {
   state.contextMenu.open = true;
   state.contextMenu.entry = entry;
   state.contextMenu.x = x;
@@ -110,16 +125,19 @@ function closeContextMenu(): void {
 }
 
 function showTooltip(label: string, target: HTMLElement): void {
-  const rect = target.getBoundingClientRect();
   state.tooltip.open = true;
   state.tooltip.label = label;
-  state.tooltip.x = rect.left + rect.width / 2;
-  state.tooltip.y = rect.top;
+  state.tooltip.anchorEl = target;
 }
 
-function hideTooltip(): void {
+function hideTooltip(target?: HTMLElement | null): void {
+  if (target && state.tooltip.anchorEl && state.tooltip.anchorEl !== target) {
+    return;
+  }
+
   state.tooltip.open = false;
   state.tooltip.label = "";
+  state.tooltip.anchorEl = null;
 }
 
 function dismissToast(id: number): void {
@@ -266,12 +284,15 @@ export function useUiStore() {
     state: readonly(state),
     ...toRefs(state),
     toggleTreeViewPanel,
+    setTreeViewPanelVisible,
     toggleTasksPanel,
     setTasksPanelCollapsed,
     togglePreviewPanel,
     setPreviewPanelVisible,
     openSettingsDialog,
     closeSettingsDialog,
+    openAdvancedSearchDialog,
+    closeAdvancedSearchDialog,
     openContextMenu,
     closeContextMenu,
     showTooltip,

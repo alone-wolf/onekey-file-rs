@@ -26,13 +26,12 @@
   width: 100%;
   min-height: 0;
   height: 100%;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-4);
 }
 
-.shell-header,
-.workspace-card {
+.shell-header {
   padding: clamp(14px, 2.2vw, 20px);
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
@@ -41,24 +40,25 @@
 }
 
 .shell-content {
+  min-width: 0;
   min-height: 0;
   height: 100%;
+  flex: 1 1 auto;
 }
 
 .manager-layout {
   min-height: 0;
+  min-width: 0;
   height: 100%;
   overflow: hidden;
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
   gap: var(--space-4);
 }
 
 .sidebar-column,
 .workspace-column {
   min-height: 0;
-  display: grid;
+  min-width: 0;
   gap: var(--space-4);
   overflow: hidden;
 }
@@ -66,44 +66,87 @@
 .sidebar-column {
   display: flex;
   flex-direction: column;
+  flex: 0 0 280px;
 }
 
 .workspace-column {
-  grid-column: 2;
-  grid-row: 1;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
 }
 
 .workspace-grid-shell {
   min-height: 0;
   height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  display: flex;
+  align-items: stretch;
   gap: var(--space-4);
 }
 
-.workspace-grid-shell--preview-hidden {
-  grid-template-columns: minmax(0, 1fr);
+.workspace-grid-shell > .files-panel {
+  flex: 1 1 auto;
 }
 
-@media (max-width: 1100px) {
+.workspace-grid-shell > .preview-panel {
+  flex: 0 0 320px;
+}
+
+@media (max-width: 1279px) {
   .app-root--shell {
-    height: auto;
+    height: 100dvh;
     min-height: 100dvh;
-    overflow: visible;
+    overflow-x: hidden;
+    overflow-y: hidden;
   }
 
   .app-shell-frame,
   .shell-content,
   .manager-layout,
-  .sidebar-column,
   .workspace-column,
   .workspace-grid-shell {
-    height: auto;
-    overflow: visible;
+    height: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+    overflow-y: hidden;
   }
 
   .app-shell-frame {
-    min-height: calc(100dvh - calc(var(--space-8) * 2));
+    min-height: 0;
+  }
+
+  .manager-layout {
+    flex-direction: column;
+  }
+
+  .sidebar-column {
+    align-items: stretch;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .workspace-grid-shell > .preview-panel {
+    flex-basis: 300px;
+  }
+}
+
+@media (max-width: 899px) {
+  .manager-layout {
+    flex-direction: column;
+  }
+
+  .sidebar-column {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workspace-grid-shell {
+    flex-direction: column;
+  }
+
+  .workspace-grid-shell > .preview-panel {
+    flex: 0 0 auto;
   }
 }

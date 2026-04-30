@@ -151,6 +151,10 @@ mod tests {
             status: status.to_string(),
             path: Some("/tmp/file.bin".to_string()),
             message: None,
+            source_agent_id: None,
+            target_agent_id: None,
+            source_virtual_paths: None,
+            target_virtual_path: None,
             result,
             updated_at: OffsetDateTime::from_unix_timestamp(updated_at).unwrap(),
         }

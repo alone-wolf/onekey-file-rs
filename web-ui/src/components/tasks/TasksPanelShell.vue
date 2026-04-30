@@ -1,68 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
 import ActionIcon from "@/components/actionbar/ActionIcon.vue";
 import TooltipAnchor from "@/components/feedback/TooltipAnchor.vue";
-import { formatApiDateValue } from "@/lib/datetime";
+import { useTasksPanel } from "@/composables/useTasksPanel";
 import TaskList from "@/components/tasks/TaskList.vue";
+import TaskDetailPanel from "@/components/tasks/TaskDetailPanel.vue";
 import { useTasksStore } from "@/stores/tasks";
 import { useUiStore } from "@/stores/ui";
-import type { IsoDateTime } from "@/types/api";
 
 const tasks = useTasksStore();
 const ui = useUiStore();
-const selectedTaskId = ref<string | null>(null);
-
-const currentTask = computed(
-  () => tasks.sortedTasks.value.find((task) => task.task_id === selectedTaskId.value) ?? null,
-);
-
-watch(
-  () => tasks.sortedTasks.value,
-  (nextTasks) => {
-    if (nextTasks.length === 0) {
-      selectedTaskId.value = null;
-      return;
-    }
-
-    const hasSelection = nextTasks.some((task) => task.task_id === selectedTaskId.value);
-    if (!hasSelection) {
-      selectedTaskId.value = nextTasks[0]?.task_id ?? null;
-    }
-  },
-  { immediate: true },
-);
-
-function handleSelectTask(taskId: string): void {
-  selectedTaskId.value = taskId;
-}
-
-function formatKind(value: string): string {
-  return value
-    .split(".")
-    .filter(Boolean)
-    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
-    .join(" ");
-}
-
-function formatUpdatedAt(value: IsoDateTime): string {
-  return formatApiDateValue(value);
-}
-
-function formatTaskContent(value: unknown): string {
-  if (value == null || value === "") {
-    return "—";
-  }
-
-  if (typeof value === "string") {
-    return value;
-  }
-
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
+const panel = useTasksPanel();
 </script>
 
 <template>
@@ -77,9 +24,7 @@ function formatTaskContent(value: unknown): string {
         <div class="panel-header">
           <div>
             <h2 class="panel-heading">Tasks</h2>
-            <p class="panel-copy">
-              {{ tasks.activeTaskCount.value }} active • {{ tasks.taskCount.value }} total
-            </p>
+            <p class="panel-copy">{{ panel.summary.value }}</p>
           </div>
           <TooltipAnchor label="Hide">
             <button
@@ -93,36 +38,12 @@ function formatTaskContent(value: unknown): string {
           </TooltipAnchor>
         </div>
         <TaskList
-          :selected-task-id="selectedTaskId"
+          :selected-task-id="panel.selectedTaskId.value"
+          :groups="panel.groupedTasks.value"
           :tasks="tasks.sortedTasks.value"
-          @select="handleSelectTask"
+          @select="panel.selectTask"
         />
-        <section v-if="currentTask" class="task-detail-card">
-          <div class="task-detail-header">
-            <strong>{{ formatKind(currentTask.kind) }}</strong>
-            <span class="task-status-pill" :class="`status-${currentTask.status}`">
-              {{ currentTask.status }}
-            </span>
-          </div>
-          <dl class="task-detail-grid">
-            <dt>Agent</dt>
-            <dd>{{ currentTask.agent_id || "server" }}</dd>
-            <dt>Updated</dt>
-            <dd>{{ formatUpdatedAt(currentTask.updated_at) }}</dd>
-            <dt>Task ID</dt>
-            <dd>{{ currentTask.task_id }}</dd>
-            <dt>Path</dt>
-            <dd>{{ currentTask.path || "—" }}</dd>
-          </dl>
-          <div class="task-detail-section">
-            <span class="task-detail-label">Message</span>
-            <pre class="task-detail-content">{{ formatTaskContent(currentTask.message) }}</pre>
-          </div>
-          <div class="task-detail-section">
-            <span class="task-detail-label">Result</span>
-            <pre class="task-detail-content">{{ formatTaskContent(currentTask.result) }}</pre>
-          </div>
-        </section>
+        <TaskDetailPanel v-if="panel.currentTask.value" :task="panel.currentTask.value" />
       </section>
     </div>
   </Transition>

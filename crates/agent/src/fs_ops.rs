@@ -2,13 +2,15 @@ use std::{
     fs::File,
     io::ErrorKind,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 use md5::Md5;
 use onekey_files_common::{
     ApiError, DeleteRequest, ErrorCode, FileEntry, FileEntryType, FileListRequest,
-    FileListResponse, FileOperationResponse, FileStatRequest, FileStatResponse, HashRequest,
-    HashResponse, MkdirRequest, MoveRequest, RenameRequest, Result,
+    FileListResponse, FileNameMatchMode, FileOperationResponse, FileSearchRequest,
+    FileSearchResponse, FileStatRequest, FileStatResponse, HashRequest, HashResponse, MkdirRequest,
+    MoveRequest, RenameRequest, Result,
 };
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -57,6 +59,24 @@ pub async fn stat_path(roots: &[PathBuf], request: FileStatRequest) -> Result<Fi
     Ok(FileStatResponse {
         entry: file_entry(path).await?,
     })
+}
+
+pub async fn search_paths(
+    roots: &[PathBuf],
+    request: FileSearchRequest,
+) -> Result<FileSearchResponse> {
+    let base_path = ensure_allowed_path(&request.base_path, roots)?;
+    let metadata = fs::metadata(&base_path).await.map_err(map_io_error)?;
+    if !metadata.is_dir() {
+        return Err(ApiError::new(
+            ErrorCode::NotADirectory,
+            format!("not a directory: {}", base_path.display()),
+        ));
+    }
+
+    tokio::task::spawn_blocking(move || search_paths_blocking(base_path, request))
+        .await
+        .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))?
 }
 
 pub async fn mkdir(roots: &[PathBuf], request: MkdirRequest) -> Result<FileOperationResponse> {
@@ -201,8 +221,205 @@ fn canonical_hash_algorithm(algorithm: &str) -> Result<&'static str> {
     }
 }
 
+fn search_paths_blocking(
+    base_path: PathBuf,
+    request: FileSearchRequest,
+) -> Result<FileSearchResponse> {
+    let started_at = Instant::now();
+    let normalized_extensions = request
+        .extensions
+        .iter()
+        .filter_map(|extension| normalize_extension_filter(extension, request.case_sensitive))
+        .collect::<Vec<_>>();
+
+    let mut total = 0usize;
+    let mut items = Vec::new();
+    let max_depth = if request.recursive { usize::MAX } else { 1 };
+
+    let walker = WalkDir::new(&base_path)
+        .min_depth(1)
+        .max_depth(max_depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| request.include_hidden || !is_hidden_path(entry.path(), &base_path));
+
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if is_walkdir_permission_denied(&error) => continue,
+            Err(error) => {
+                return Err(ApiError::new(ErrorCode::InternalError, error.to_string()));
+            }
+        };
+        let file_entry = match file_entry_blocking(entry.path().to_path_buf()) {
+            Ok(file_entry) => file_entry,
+            Err(error) if error.code == ErrorCode::PermissionDenied => continue,
+            Err(error) => return Err(error),
+        };
+        if !matches_search_filters(&file_entry, &request, &normalized_extensions) {
+            continue;
+        }
+
+        total += 1;
+        if items.len() < request.limit {
+            items.push(file_entry);
+        }
+    }
+
+    items.sort_by(|left, right| left.path.cmp(&right.path));
+
+    Ok(FileSearchResponse {
+        base_path: base_path.to_string_lossy().to_string(),
+        items,
+        total,
+        truncated: total > request.limit,
+        took_ms: started_at.elapsed().as_millis() as u64,
+        agent_time: OffsetDateTime::now_utc(),
+    })
+}
+
+fn is_walkdir_permission_denied(error: &walkdir::Error) -> bool {
+    error
+        .io_error()
+        .is_some_and(|error| error.kind() == ErrorKind::PermissionDenied)
+}
+
+fn normalize_extension_filter(extension: &str, case_sensitive: bool) -> Option<String> {
+    let trimmed = extension.trim().trim_start_matches('.');
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    Some(if case_sensitive {
+        trimmed.to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    })
+}
+
+fn is_hidden_path(path: &Path, base_path: &Path) -> bool {
+    path.strip_prefix(base_path)
+        .ok()
+        .into_iter()
+        .flat_map(|relative| relative.components())
+        .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
+}
+
+fn matches_search_filters(
+    entry: &FileEntry,
+    request: &FileSearchRequest,
+    normalized_extensions: &[String],
+) -> bool {
+    if !request.file_types.is_empty()
+        && !request
+            .file_types
+            .iter()
+            .any(|file_type| file_type == &entry.file_type)
+    {
+        return false;
+    }
+
+    if let Some(size_min) = request.size_min {
+        if entry.size < size_min {
+            return false;
+        }
+    }
+
+    if let Some(size_max) = request.size_max {
+        if entry.size > size_max {
+            return false;
+        }
+    }
+
+    if let Some(modified_after) = request.modified_after {
+        if entry.modified_at.is_none_or(|value| value < modified_after) {
+            return false;
+        }
+    }
+
+    if let Some(modified_before) = request.modified_before {
+        if entry
+            .modified_at
+            .is_none_or(|value| value > modified_before)
+        {
+            return false;
+        }
+    }
+
+    if !normalized_extensions.is_empty() {
+        let entry_extension = Path::new(&entry.name)
+            .extension()
+            .map(|value| value.to_string_lossy().to_string());
+        let entry_extension = match entry_extension {
+            Some(extension) if request.case_sensitive => extension,
+            Some(extension) => extension.to_ascii_lowercase(),
+            None => return false,
+        };
+        if !normalized_extensions
+            .iter()
+            .any(|extension| extension == &entry_extension)
+        {
+            return false;
+        }
+    }
+
+    if let Some(name) = request
+        .name
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        let entry_name = if request.case_sensitive {
+            entry.name.clone()
+        } else {
+            entry.name.to_ascii_lowercase()
+        };
+        let needle = if request.case_sensitive {
+            name.to_string()
+        } else {
+            name.to_ascii_lowercase()
+        };
+        let matched = match request.name_match_mode {
+            FileNameMatchMode::Contains => entry_name.contains(&needle),
+            FileNameMatchMode::Exact => entry_name == needle,
+            FileNameMatchMode::Prefix => entry_name.starts_with(&needle),
+            FileNameMatchMode::Suffix => entry_name.ends_with(&needle),
+        };
+        if !matched {
+            return false;
+        }
+    }
+
+    true
+}
+
 async fn file_entry(path: PathBuf) -> Result<FileEntry> {
     let metadata = fs::symlink_metadata(&path).await.map_err(map_io_error)?;
+    let file_type = if metadata.file_type().is_dir() {
+        FileEntryType::Directory
+    } else if metadata.file_type().is_file() {
+        FileEntryType::File
+    } else if metadata.file_type().is_symlink() {
+        FileEntryType::Symlink
+    } else {
+        FileEntryType::Other
+    };
+
+    Ok(FileEntry {
+        path: path.to_string_lossy().to_string(),
+        name: path
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string()),
+        file_type,
+        size: metadata.len(),
+        modified_at: modified_at(&metadata),
+        readonly: metadata.permissions().readonly(),
+    })
+}
+
+fn file_entry_blocking(path: PathBuf) -> Result<FileEntry> {
+    let metadata = std::fs::symlink_metadata(&path).map_err(map_io_error)?;
     let file_type = if metadata.file_type().is_dir() {
         FileEntryType::Directory
     } else if metadata.file_type().is_file() {
@@ -269,6 +486,73 @@ async fn move_impl(roots: &[PathBuf], request: MoveRequest) -> Result<FileOperat
         path: Some(destination.to_string_lossy().to_string()),
         message: "path moved".to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    fn search_request(base_path: &Path) -> FileSearchRequest {
+        FileSearchRequest {
+            base_path: base_path.to_string_lossy().to_string(),
+            recursive: true,
+            name: Some("needle".to_string()),
+            name_match_mode: FileNameMatchMode::Contains,
+            file_types: vec![FileEntryType::File],
+            extensions: vec!["txt".to_string()],
+            size_min: None,
+            size_max: None,
+            modified_after: None,
+            modified_before: None,
+            include_hidden: false,
+            case_sensitive: false,
+            limit: 500,
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn search_skips_permission_denied_subdirectories() {
+        let temp_dir = tempfile::tempdir().expect("create temp dir");
+        let base_path = temp_dir.path();
+        let allowed_dir = base_path.join("allowed");
+        let denied_dir = base_path.join("denied");
+
+        std::fs::create_dir(&allowed_dir).expect("create allowed dir");
+        std::fs::create_dir(&denied_dir).expect("create denied dir");
+        std::fs::write(allowed_dir.join("needle.txt"), "visible").expect("write visible file");
+        std::fs::write(denied_dir.join("needle.txt"), "hidden").expect("write denied file");
+
+        let original_permissions = std::fs::metadata(&denied_dir)
+            .expect("read denied dir metadata")
+            .permissions();
+        let mut denied_permissions = original_permissions.clone();
+        denied_permissions.set_mode(0);
+        std::fs::set_permissions(&denied_dir, denied_permissions).expect("remove denied dir perms");
+        let read_denied = match std::fs::read_dir(&denied_dir) {
+            Err(error) => error.kind() == ErrorKind::PermissionDenied,
+            Ok(mut entries) => {
+                matches!(entries.next(), Some(Err(error)) if error.kind() == ErrorKind::PermissionDenied)
+            }
+        };
+        if !read_denied {
+            std::fs::set_permissions(&denied_dir, original_permissions)
+                .expect("restore denied perms");
+            return;
+        }
+
+        let response = search_paths_blocking(base_path.to_path_buf(), search_request(base_path));
+        std::fs::set_permissions(&denied_dir, original_permissions).expect("restore denied perms");
+        let response = response.expect("search should skip unreadable subdir");
+
+        assert_eq!(response.total, 1);
+        assert_eq!(response.items.len(), 1);
+        assert_eq!(response.items[0].name, "needle.txt");
+        assert!(response.items[0].path.contains("allowed"));
+    }
 }
 
 async fn copy_and_remove(source: &Path, destination: &Path) -> Result<()> {

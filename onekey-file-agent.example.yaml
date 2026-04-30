@@ -1,0 +1,11 @@
+server_url: ws://127.0.0.1:8080/ws/agent
+agent_id: agent-01-WPMBP14
+agent_token: agent-01-dev-token
+display_name: WPMBP14-01
+hostname: WPMBP14
+root_dirs:
+  - "/Users/wolf"
+  - "/Users/wolf/Downloads"
+  - "/Users/wolf/Documents"
+heartbeat_secs: 3
+reconnect_secs: 2

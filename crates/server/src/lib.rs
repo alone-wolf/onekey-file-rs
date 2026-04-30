@@ -6,3 +6,4 @@ pub mod event;
 pub mod handlers;
 pub mod state;
 pub mod task_history;
+pub mod web_ui;

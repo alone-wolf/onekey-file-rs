@@ -1,0 +1,65 @@
+<svg
+  width="64"
+  height="64"
+  viewBox="0 0 64 64"
+  fill="none"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <defs>
+    <linearGradient id="onekey-files-folder" x1="16" y1="14" x2="51" y2="49" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B6CFF" />
+      <stop offset="1" stop-color="#084FC7" />
+    </linearGradient>
+    <linearGradient id="onekey-files-tab" x1="18" y1="16" x2="34" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CC7FF" />
+      <stop offset="1" stop-color="#45A2FF" />
+    </linearGradient>
+    <filter
+      id="onekey-files-shadow"
+      x="7"
+      y="10"
+      width="50"
+      height="46"
+      filterUnits="userSpaceOnUse"
+      color-interpolation-filters="sRGB"
+    >
+      <feFlood flood-opacity="0" result="BackgroundImageFix" />
+      <feColorMatrix
+        in="SourceAlpha"
+        type="matrix"
+        values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"
+        result="hardAlpha"
+      />
+      <feOffset dy="3" />
+      <feGaussianBlur stdDeviation="3" />
+      <feColorMatrix
+        type="matrix"
+        values="0 0 0 0 0.0313725 0 0 0 0 0.309804 0 0 0 0 0.780392 0 0 0 0.18 0"
+      />
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_1_1" />
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_1_1" result="shape" />
+    </filter>
+  </defs>
+
+  <g filter="url(#onekey-files-shadow)">
+    <path
+      d="M15 23C15 19.134 18.134 16 22 16H29.062C30.608 16 32.091 16.614 33.184 17.706L35.296 19.818C35.859 20.381 36.623 20.697 37.418 20.697H42C45.866 20.697 49 23.831 49 27.697V29H15V23Z"
+      fill="url(#onekey-files-tab)"
+    />
+    <path
+      d="M15 27.5C15 24.462 17.462 22 20.5 22H43.5C46.538 22 49 24.462 49 27.5V41C49 44.866 45.866 48 42 48H22C18.134 48 15 44.866 15 41V27.5Z"
+      fill="url(#onekey-files-folder)"
+    />
+    <path
+      d="M20.5 22.75H43.5C46.124 22.75 48.25 24.876 48.25 27.5V28.25H15.75V27.5C15.75 24.876 17.876 22.75 20.5 22.75Z"
+      fill="white"
+      fill-opacity="0.14"
+    />
+    <circle cx="28.75" cy="34.5" r="6.25" fill="white" />
+    <circle cx="28.75" cy="34.5" r="2.45" fill="#0A59DE" />
+    <rect x="30.25" y="33.25" width="15.75" height="3.5" rx="1.75" fill="white" />
+    <rect x="38.5" y="36.25" width="3.25" height="4.5" rx="1" fill="white" />
+    <rect x="39.25" y="36.75" width="1.5" height="2.75" rx="0.75" fill="#0A59DE" />
+    <rect x="42.75" y="35.25" width="1.5" height="1.5" rx="0.75" fill="#0A59DE" />
+  </g>
+</svg>

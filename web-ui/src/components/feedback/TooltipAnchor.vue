@@ -19,7 +19,7 @@ function showTooltip(): void {
 }
 
 function hideTooltip(): void {
-  ui.hideTooltip();
+  ui.hideTooltip(anchor.value);
 }
 </script>
 

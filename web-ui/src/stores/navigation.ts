@@ -1,7 +1,15 @@
 import { computed, reactive, readonly, toRefs } from "vue";
 import { useUiStore } from "./ui";
-import { useAgentsStore } from "./agents";
 import { useFilesStore } from "./files";
+import { useResourcesStore } from "./resources";
+import {
+  buildAgentHomePath,
+  buildAgentsHomePath,
+  buildVirtualPath,
+  getVirtualPathParent,
+  normalizeVirtualPath,
+  parseVirtualNavigationPath,
+} from "@/lib/virtual-path";
 
 export const NAVIGATION_HISTORY_PUSH = "push";
 export const NAVIGATION_HISTORY_REPLACE = "replace";
@@ -13,18 +21,21 @@ export type NavigationHistoryMode =
   | typeof NAVIGATION_HISTORY_SILENT;
 
 interface NavigationStateValue {
+  virtualPath: string;
+}
+
+interface LegacyNavigationStateValue {
   agentId: string;
   path: string;
 }
 
 interface NavigationActionOptions {
   history?: NavigationHistoryMode;
-  targetPath?: string | null;
   showError?: boolean;
-  fallbackToRoot?: boolean;
+  syncTree?: boolean;
 }
 
-const agents = useAgentsStore();
+const resources = useResourcesStore();
 const files = useFilesStore();
 const ui = useUiStore();
 
@@ -41,54 +52,61 @@ const state = reactive({
 
 let popstateHandler: ((event: PopStateEvent) => void | Promise<void>) | null = null;
 
-function normalizeUnixPath(path: string): string {
-  const trimmed = String(path || "").trim();
-  const segments = trimmed.split("/").filter(Boolean);
-  return `${trimmed.startsWith("/") ? "/" : ""}${segments.join("/")}` || "/";
-}
-
-function isAbsolutePath(path: string): boolean {
-  return String(path || "").startsWith("/");
-}
-
 function normalizeNavigationState(value: unknown): NavigationStateValue | null {
   if (!value || typeof value !== "object") {
     return null;
   }
 
-  const candidate = value as {
-    agentId?: string;
-    agent?: string;
-    path?: string;
-  };
-  const agentId = String(candidate.agentId || candidate.agent || "").trim();
-  const path = String(candidate.path || "").trim();
-
-  if (!agentId && !path) {
+  const candidate = value as { virtualPath?: string; virtual_path?: string };
+  const virtualPath = String(candidate.virtualPath || candidate.virtual_path || "").trim();
+  if (!virtualPath) {
     return null;
   }
 
   return {
-    agentId,
-    path,
+    virtualPath: normalizeVirtualPath(virtualPath),
   };
+}
+
+function normalizeLegacyState(value: unknown): LegacyNavigationStateValue | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const candidate = value as { agentId?: string; agent?: string; path?: string };
+  const agentId = String(candidate.agentId || candidate.agent || "").trim();
+  const path = String(candidate.path || "").trim();
+  if (!agentId && !path) {
+    return null;
+  }
+
+  return { agentId, path };
 }
 
 export function readNavigationStateFromUrl(
   locationLike: Location = window.location,
 ): NavigationStateValue | null {
   const url = new URL(locationLike.href);
-  const agentId = url.searchParams.get("agent")?.trim() || "";
-  const path = url.searchParams.get("path")?.trim() || "";
-
-  if (!agentId && !path) {
+  const virtualPath = url.searchParams.get("virtual_path")?.trim() || "";
+  if (!virtualPath) {
     return null;
   }
 
   return {
-    agentId,
-    path,
+    virtualPath: normalizeVirtualPath(virtualPath),
   };
+}
+
+export function readLegacyNavigationStateFromUrl(
+  locationLike: Location = window.location,
+): LegacyNavigationStateValue | null {
+  const url = new URL(locationLike.href);
+  const agentId = url.searchParams.get("agent")?.trim() || "";
+  const path = url.searchParams.get("path")?.trim() || "";
+  if (!agentId && !path) {
+    return null;
+  }
+  return { agentId, path };
 }
 
 export function buildNavigationUrl(
@@ -97,19 +115,9 @@ export function buildNavigationUrl(
 ): string {
   const url = new URL(locationLike.href);
   url.search = "";
-
-  if (navigationState.agentId) {
-    url.searchParams.set("agent", navigationState.agentId);
-  } else {
-    url.searchParams.delete("agent");
+  if (navigationState.virtualPath) {
+    url.searchParams.set("virtual_path", navigationState.virtualPath);
   }
-
-  if (navigationState.path) {
-    url.searchParams.set("path", navigationState.path);
-  } else {
-    url.searchParams.delete("path");
-  }
-
   const search = url.searchParams.toString();
   return `${url.pathname}${search ? `?${search}` : ""}`;
 }
@@ -123,7 +131,7 @@ export function writeNavigationHistory(
   }
 
   const normalized = normalizeNavigationState(nextState);
-  if (!normalized?.agentId || !normalized.path) {
+  if (!normalized?.virtualPath) {
     return;
   }
 
@@ -131,11 +139,7 @@ export function writeNavigationHistory(
     normalizeNavigationState(readNavigationStateFromUrl()) ||
     normalizeNavigationState(window.history.state);
 
-  if (
-    mode === NAVIGATION_HISTORY_PUSH &&
-    current?.agentId === normalized.agentId &&
-    current?.path === normalized.path
-  ) {
+  if (mode === NAVIGATION_HISTORY_PUSH && current?.virtualPath === normalized.virtualPath) {
     return;
   }
 
@@ -147,54 +151,11 @@ export function writeNavigationHistory(
   }
 }
 
-function findMatchingRoot(path: string, roots: string[]): string | null {
-  return (
-    [...roots]
-      .sort((left, right) => right.length - left.length)
-      .find((root) => path === root || path.startsWith(`${root}/`)) ??
-    roots[0] ??
-    null
-  );
-}
-
-function parentPath(path: string): string {
-  if (!path || path === "/") {
-    return "/";
+function setPathBarError(message: string): void {
+  state.error = message;
+  if (message) {
+    ui.pushToast(message, "error", 3600);
   }
-
-  const parts = path.split("/").filter(Boolean);
-  if (parts.length <= 1) {
-    return path.startsWith("/") ? "/" : parts[0] || "/";
-  }
-
-  return `/${parts.slice(0, -1).join("/")}`;
-}
-
-function buildBreadcrumbs(path: string, root: string | null): Array<{ label: string; path: string }> {
-  if (!path) {
-    return [];
-  }
-
-  if (!root) {
-    return [{ label: path, path }];
-  }
-
-  const breadcrumbs = [{ label: root.split("/").filter(Boolean).at(-1) || root || "/", path: root }];
-  if (path === root) {
-    return breadcrumbs;
-  }
-
-  const relative = path.slice(root.length).replace(/^\/+/, "");
-  const parts = relative ? relative.split("/") : [];
-  let current = root;
-  for (const part of parts) {
-    current = normalizeUnixPath(`${current}/${part}`);
-    breadcrumbs.push({
-      label: part,
-      path: current,
-    });
-  }
-  return breadcrumbs;
 }
 
 function resetPathBarState(): void {
@@ -214,185 +175,97 @@ function syncCommittedPath(path: string): void {
   state.isComposing = false;
 }
 
-function setPathBarError(message: string): void {
-  state.error = message;
-  if (message) {
-    ui.pushToast(message, "error", 3600);
-  }
-}
-
-async function selectAgent(agentId: string, options: NavigationActionOptions = {}) {
-  const {
-    history = NAVIGATION_HISTORY_PUSH,
-    targetPath = null,
-    showError = true,
-    fallbackToRoot = true,
-  } = options;
-
-  agents.setSelectedAgent(agentId);
-  files.resetBrowseState();
-  files.setFilterQuery("");
-  files.setSelectedPaths([]);
-  resetPathBarState();
-
-  const agent = agents.getAgentById(agentId);
-  if (!agent) {
-    if (showError) {
-      setPathBarError(`Agent not available: ${agentId}`);
-    }
-    return { ok: false, error: new Error(`Agent not available: ${agentId}`) };
-  }
-
-  const rootPath = agent.root_dirs[0] || "/";
-  const desiredPath = targetPath || agents.getRememberedPath(agentId) || rootPath;
-
+async function openVirtualPath(
+  virtualPath: string,
+  options: NavigationActionOptions = {},
+): Promise<{ ok: boolean; error?: Error }> {
+  const { history = NAVIGATION_HISTORY_PUSH, showError = true, syncTree = true } = options;
   state.navigationPending = true;
   try {
-    let response = await files.openPath(desiredPath);
-
-    if (!response && fallbackToRoot && desiredPath !== rootPath) {
-      response = await files.openPath(rootPath);
-    }
-
+    const normalized = normalizeVirtualPath(virtualPath);
+    await files.openPath(normalized, { syncTree });
     syncCommittedPath(files.currentPath.value);
-    writeNavigationHistory(
-      {
-        agentId: agents.selectedAgentId.value,
-        path: files.currentPath.value,
-      },
-      history,
-    );
-
-    return { ok: true, data: response };
-  } catch (error) {
-    if (showError) {
-      setPathBarError(error instanceof Error ? error.message : "Open path failed");
+    writeNavigationHistory({ virtualPath: files.currentPath.value }, history);
+    const location = files.currentLocation.value;
+    if (location) {
+      resources.setFocusedAgent(location.agent_id);
+    } else {
+      const parsed = parseVirtualNavigationPath(files.currentPath.value);
+      if (parsed.agentId) {
+        resources.setFocusedAgent(parsed.agentId);
+      }
     }
-    return {
-      ok: false,
-      error: error instanceof Error ? error : new Error("Open path failed"),
-    };
-  } finally {
-    state.navigationPending = false;
-  }
-}
-
-async function openPath(path: string, options: NavigationActionOptions = {}) {
-  const { history = NAVIGATION_HISTORY_PUSH, showError = true } = options;
-
-  if (!agents.selectedAgentId.value) {
-    return { ok: false, error: new Error("No agent selected") };
-  }
-
-  const normalizedPath = normalizeUnixPath(path);
-  if (normalizedPath === files.currentPath.value) {
-    syncCommittedPath(normalizedPath);
     return { ok: true };
-  }
-
-  state.navigationPending = true;
-  try {
-    const response = await files.openPath(normalizedPath);
-    syncCommittedPath(files.currentPath.value);
-    writeNavigationHistory(
-      {
-        agentId: agents.selectedAgentId.value,
-        path: files.currentPath.value,
-      },
-      history,
-    );
-    return { ok: true, data: response };
   } catch (error) {
+    const resolvedError = error instanceof Error ? error : new Error("Open path failed");
     if (showError) {
-      setPathBarError(error instanceof Error ? error.message : "Open path failed");
+      setPathBarError(resolvedError.message);
     }
-    return {
-      ok: false,
-      error: error instanceof Error ? error : new Error("Open path failed"),
-    };
+    return { ok: false, error: resolvedError };
   } finally {
     state.navigationPending = false;
   }
 }
 
 async function navigateToAgent(agentId: string, options: NavigationActionOptions = {}) {
-  return selectAgent(agentId, {
-    history: NAVIGATION_HISTORY_PUSH,
-    ...options,
-  });
+  if (!resources.getAgentById(agentId)) {
+    const error = new Error(`Agent not found: ${agentId}`);
+    if (options.showError !== false) {
+      setPathBarError(error.message);
+    }
+    return { ok: false, error };
+  }
+
+  resources.setFocusedAgent(agentId);
+  return openVirtualPath(buildAgentHomePath(agentId), options);
 }
 
 async function navigateToPath(path: string, options: NavigationActionOptions = {}) {
-  return openPath(path, {
-    history: NAVIGATION_HISTORY_PUSH,
-    ...options,
-  });
+  return openVirtualPath(path, options);
 }
 
-async function restoreNavigationFromHistory(
-  navigationState: NavigationStateValue | null,
-  options: NavigationActionOptions = {},
-) {
-  const { history = NAVIGATION_HISTORY_REPLACE, showError = true } = options;
-  const normalized = normalizeNavigationState(navigationState);
-  const fallbackAgentId = agents.agents.value[0]?.agent_id || "";
-
-  if (!fallbackAgentId) {
-    return { ok: false, error: new Error("No agent connected") };
+function buildLegacyVirtualPath(agentId: string, path: string): string | null {
+  const mapped = resources.realPathToVirtualPath(agentId, path);
+  if (mapped) {
+    return mapped;
   }
 
-  const targetAgentId = normalized?.agentId || fallbackAgentId;
-  if (!agents.agents.value.some((agent) => agent.agent_id === targetAgentId)) {
-    return selectAgent(fallbackAgentId, {
-      history: NAVIGATION_HISTORY_REPLACE,
-      showError,
-    });
+  const root = resources.getDefaultRoot(agentId);
+  if (!root) {
+    return null;
   }
 
-  if (normalized?.path) {
-    const restored = await selectAgent(targetAgentId, {
-      history,
-      targetPath: normalized.path,
-      showError: false,
-      fallbackToRoot: false,
-    });
-
-    if (restored.ok) {
-      return restored;
-    }
-
-    return selectAgent(targetAgentId, {
-      history: NAVIGATION_HISTORY_REPLACE,
-      showError,
-    });
-  }
-
-  return selectAgent(targetAgentId, {
-    history,
-    showError,
-  });
+  return buildVirtualPath(agentId, root.alias);
 }
 
 async function resolveInitialNavigation() {
-  const navigationState = normalizeNavigationState(readNavigationStateFromUrl());
-
-  if (!navigationState) {
-    await restoreNavigationFromHistory(
-      {
-        agentId: agents.agents.value[0]?.agent_id || "",
-        path: "",
-      },
-      {
-        history: NAVIGATION_HISTORY_REPLACE,
-        showError: false,
-      },
-    );
+  const virtualState =
+    normalizeNavigationState(readNavigationStateFromUrl()) ||
+    normalizeNavigationState(window.history.state);
+  if (virtualState?.virtualPath) {
+    await openVirtualPath(virtualState.virtualPath, {
+      history: NAVIGATION_HISTORY_REPLACE,
+      showError: true,
+    });
     return;
   }
 
-  await restoreNavigationFromHistory(navigationState, {
+  const legacyState =
+    readLegacyNavigationStateFromUrl() || normalizeLegacyState(window.history.state);
+  if (legacyState?.agentId) {
+    const nextVirtualPath = buildLegacyVirtualPath(legacyState.agentId, legacyState.path);
+    if (nextVirtualPath) {
+      await openVirtualPath(nextVirtualPath, {
+        history: NAVIGATION_HISTORY_REPLACE,
+        showError: true,
+      });
+      return;
+    }
+  }
+
+  await openVirtualPath(buildAgentsHomePath(), {
     history: NAVIGATION_HISTORY_REPLACE,
-    showError: true,
+    showError: false,
   });
 }
 
@@ -405,11 +278,24 @@ function installHistoryListener(): void {
     resetPathBarState();
     const navigationState =
       normalizeNavigationState(event.state) || normalizeNavigationState(readNavigationStateFromUrl());
+    if (navigationState?.virtualPath) {
+      await openVirtualPath(navigationState.virtualPath, {
+        history: NAVIGATION_HISTORY_SILENT,
+        showError: true,
+      });
+      return;
+    }
 
-    await restoreNavigationFromHistory(navigationState, {
-      history: NAVIGATION_HISTORY_SILENT,
-      showError: true,
-    });
+    const legacyState = normalizeLegacyState(event.state) || readLegacyNavigationStateFromUrl();
+    if (legacyState?.agentId) {
+      const nextVirtualPath = buildLegacyVirtualPath(legacyState.agentId, legacyState.path);
+      if (nextVirtualPath) {
+        await openVirtualPath(nextVirtualPath, {
+          history: NAVIGATION_HISTORY_SILENT,
+          showError: true,
+        });
+      }
+    }
   };
 
   window.addEventListener("popstate", popstateHandler);
@@ -427,7 +313,7 @@ function uninstallHistoryListener(): void {
 }
 
 function enterPathBarEditMode(): void {
-  if (!agents.selectedAgentId.value) {
+  if (!files.currentPath.value) {
     return;
   }
 
@@ -435,11 +321,7 @@ function enterPathBarEditMode(): void {
   state.submitting = false;
   state.isComposing = false;
   state.error = "";
-  state.draftPath =
-    files.currentPath.value ||
-    state.lastCommittedPath ||
-    agents.selectedAgent.value?.root_dirs[0] ||
-    "/";
+  state.draftPath = files.currentPath.value || state.lastCommittedPath || "/";
 }
 
 function exitPathBarEditMode(): void {
@@ -448,23 +330,18 @@ function exitPathBarEditMode(): void {
 
 async function submitPathBarDraft() {
   const rawPath = String(state.draftPath || "").trim();
-
-  if (!agents.selectedAgentId.value) {
-    setPathBarError("No agent selected");
-    return { ok: false, error: new Error("No agent selected") };
-  }
-
   if (!rawPath) {
     setPathBarError("Path is required");
     return { ok: false, error: new Error("Path is required") };
   }
 
-  if (!isAbsolutePath(rawPath)) {
-    setPathBarError("Only absolute paths are supported");
-    return { ok: false, error: new Error("Only absolute paths are supported") };
+  const parsed = parseVirtualNavigationPath(rawPath);
+  if (parsed.kind === "invalid") {
+    setPathBarError("Only /agents, /agents/{agent}, and /agents/{agent}/{root}/... are supported");
+    return { ok: false, error: new Error("Virtual path is required") };
   }
 
-  const targetPath = normalizeUnixPath(rawPath);
+  const targetPath = normalizeVirtualPath(rawPath);
   if (targetPath === files.currentPath.value) {
     exitPathBarEditMode();
     return { ok: true };
@@ -472,15 +349,7 @@ async function submitPathBarDraft() {
 
   state.submitting = true;
   state.error = "";
-  const result = await navigateToPath(targetPath, { showError: false });
-
-  if (!result.ok) {
-    state.submitting = false;
-    setPathBarError(result.error?.message || "Path not accessible");
-    return result;
-  }
-
-  return result;
+  return openVirtualPath(targetPath, { showError: false });
 }
 
 async function copyCurrentPath(): Promise<void> {
@@ -506,7 +375,7 @@ async function copyCurrentPath(): Promise<void> {
 }
 
 async function openParentDirectory() {
-  const nextPath = files.parentPath.value || (files.currentPath.value ? parentPath(files.currentPath.value) : "");
+  const nextPath = files.parentPath.value || getVirtualPathParent(files.currentPath.value || "");
   if (!nextPath) {
     return { ok: false, error: new Error("No current path") };
   }
@@ -515,33 +384,77 @@ async function openParentDirectory() {
 }
 
 async function initialize() {
-  await agents.loadAgents();
+  await resources.loadResources();
   await resolveInitialNavigation();
+}
+
+function buildBreadcrumbs(path: string): Array<{ label: string; path: string }> {
+  if (!path) {
+    return [];
+  }
+
+  const parsed = parseVirtualNavigationPath(path);
+  if (parsed.kind === "invalid") {
+    return [];
+  }
+
+  const breadcrumbs: Array<{ label: string; path: string }> = [
+    {
+      label: "Agents",
+      path: buildAgentsHomePath(),
+    },
+  ];
+
+  if (parsed.kind === "home") {
+    return breadcrumbs;
+  }
+
+  const agentPath = buildAgentHomePath(parsed.agentId);
+  const agent = resources.getAgentById(parsed.agentId);
+  breadcrumbs.push({
+    label: agent?.display_name || parsed.agentId,
+    path: agentPath,
+  });
+
+  if (parsed.kind === "agent") {
+    return breadcrumbs;
+  }
+
+  const rootPath = buildVirtualPath(parsed.agentId, parsed.rootAlias);
+  const root = resources.getRootByAlias(parsed.agentId, parsed.rootAlias);
+  breadcrumbs.push({
+    label: root?.display_name || parsed.rootAlias,
+    path: rootPath,
+  });
+
+  if (parsed.kind === "root") {
+    return breadcrumbs;
+  }
+
+  let currentPath = rootPath;
+  for (const segment of parsed.relativePath.split("/").filter(Boolean)) {
+    currentPath = `${currentPath}/${segment}`;
+    breadcrumbs.push({
+      label: segment,
+      path: currentPath,
+    });
+  }
+
+  return breadcrumbs;
 }
 
 export function useNavigationStore() {
   return {
     state: readonly(state),
     ...toRefs(state),
-    currentRoot: computed(() =>
-      findMatchingRoot(
-        files.currentPath.value,
-        agents.selectedAgent.value?.root_dirs ?? [],
-      ),
-    ),
-    breadcrumbs: computed(() =>
-      buildBreadcrumbs(
-        files.currentPath.value,
-        findMatchingRoot(files.currentPath.value, agents.selectedAgent.value?.root_dirs ?? []),
-      ),
-    ),
+    currentRoot: computed(() => files.currentLocation.value?.root_id ?? ""),
+    breadcrumbs: computed(() => buildBreadcrumbs(files.currentPath.value)),
     initialize,
     installHistoryListener,
     uninstallHistoryListener,
     navigateToAgent,
     navigateToPath,
     openParentDirectory,
-    restoreNavigationFromHistory,
     readNavigationStateFromUrl,
     buildNavigationUrl,
     writeNavigationHistory,

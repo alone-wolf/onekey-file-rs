@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useFileActions } from "@/composables/useFileActions";
-import type { FileEntry } from "@/types/api";
 import { useFilesStore } from "@/stores/files";
 import { useNavigationStore } from "@/stores/navigation";
 import { useUiStore } from "@/stores/ui";
+import type { VirtualFileEntry } from "@/types/resources";
 import FilesTableRow from "./FilesTableRow.vue";
 
 const props = defineProps<{
-  entries: FileEntry[];
+  entries: VirtualFileEntry[];
+  emptyCopy?: string;
 }>();
 
 const files = useFilesStore();
@@ -17,7 +18,9 @@ const ui = useUiStore();
 const actions = useFileActions();
 const tableShell = ref<HTMLDivElement | null>(null);
 const allVisibleSelected = computed(
-  () => props.entries.length > 0 && props.entries.every((entry) => files.selectedPaths.value.includes(entry.path)),
+  () =>
+    props.entries.length > 0 &&
+    props.entries.every((entry) => files.activeSelectedPaths.value.includes(entry.path)),
 );
 
 function focusTableShell(): void {
@@ -25,7 +28,7 @@ function focusTableShell(): void {
 }
 
 function applyRangeSelection(targetPath: string, options: { append?: boolean } = {}): boolean {
-  const anchorPath = files.selectionAnchorPath.value ?? files.selectionFocusPath.value;
+  const anchorPath = files.activeSelectionAnchorPath.value ?? files.activeSelectionFocusPath.value;
   const anchorIndex = anchorPath ? props.entries.findIndex((entry) => entry.path === anchorPath) : -1;
   const targetIndex = props.entries.findIndex((entry) => entry.path === targetPath);
 
@@ -36,7 +39,9 @@ function applyRangeSelection(targetPath: string, options: { append?: boolean } =
   const start = Math.min(anchorIndex, targetIndex);
   const end = Math.max(anchorIndex, targetIndex);
   const rangePaths = props.entries.slice(start, end + 1).map((entry) => entry.path);
-  const nextPaths = options.append ? Array.from(new Set([...files.selectedPaths.value, ...rangePaths])) : rangePaths;
+  const nextPaths = options.append
+    ? Array.from(new Set([...files.activeSelectedPaths.value, ...rangePaths]))
+    : rangePaths;
 
   files.setSelectedPaths(nextPaths, {
     anchorPath,
@@ -82,7 +87,7 @@ function handleToggleAll(event: Event): void {
   focusTableShell();
 }
 
-async function handleOpen(entry: FileEntry): Promise<void> {
+async function handleOpen(entry: VirtualFileEntry): Promise<void> {
   if (entry.file_type === "directory") {
     await navigation.navigateToPath(entry.path);
     return;
@@ -96,8 +101,8 @@ async function handleOpen(entry: FileEntry): Promise<void> {
   await actions.startDownload(entry);
 }
 
-function handleContext(entry: FileEntry, event: MouseEvent): void {
-  if (!files.selectedPaths.value.includes(entry.path)) {
+function handleContext(entry: VirtualFileEntry, event: MouseEvent): void {
+  if (!files.activeSelectedPaths.value.includes(entry.path)) {
     files.selectSinglePath(entry.path);
   }
   focusTableShell();
@@ -110,9 +115,9 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 
   const currentPath =
-    files.selectionFocusPath.value ??
-    files.selectionAnchorPath.value ??
-    files.selectedPaths.value.at(-1) ??
+    files.activeSelectionFocusPath.value ??
+    files.activeSelectionAnchorPath.value ??
+    files.activeSelectedPaths.value.at(-1) ??
     props.entries[0]?.path;
   const currentIndex = currentPath ? props.entries.findIndex((entry) => entry.path === currentPath) : -1;
   if (currentIndex < 0) {
@@ -171,7 +176,7 @@ function handleKeydown(event: KeyboardEvent): void {
           v-for="entry in entries"
           :key="entry.path"
           :entry="entry"
-          :selected="files.selectedPaths.value.includes(entry.path)"
+          :selected="files.activeSelectedPaths.value.includes(entry.path)"
           @context="handleContext"
           @open="handleOpen"
           @select="handleSelect"
@@ -179,7 +184,7 @@ function handleKeydown(event: KeyboardEvent): void {
         />
 
         <tr v-if="entries.length === 0">
-          <td colspan="5" class="empty-cell">No files match the current directory view.</td>
+          <td colspan="5" class="empty-cell">{{ props.emptyCopy || "No files match the current directory view." }}</td>
         </tr>
       </tbody>
     </table>

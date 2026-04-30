@@ -8,14 +8,16 @@ pub mod task;
 pub use auth::{AppAuthConfig, AppConfigResponse, CurrentUser, EventAuthMessage, LoginResponse};
 pub use error::{ApiError, ErrorCode, Result};
 pub use model::{
-    AgentNode, AgentStatus, Endpoint, FileEntry, FileEntryType, FileTask, TaskSummary,
+    AgentNode, AgentStatus, Endpoint, FileEntry, FileEntryType, FileTask, ManagedRoot, TaskSummary,
     TransferDirection, TransferSession,
 };
 pub use protocol::{Envelope, TransferChunk, kinds};
 pub use task::{
-    AgentAuthPayload, AgentRegisterPayload, DeleteRequest, DownloadAcceptResponse,
-    DownloadStartRequest, FileListRequest, FileListResponse, FileOperationResponse,
-    FileStatRequest, FileStatResponse, HashRequest, HashResponse, HeartbeatPayload, MkdirRequest,
-    MoveRequest, RenameRequest, TaskErrorPayload, TaskStatusPayload, TaskStatusValue,
-    TransferProgressPayload, UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest,
+    AgentAuthPayload, AgentRegisterPayload, CopyRequest, DeleteRequest, DownloadAcceptResponse,
+    DownloadStartRequest, DownloadZipRequest, FileListRequest, FileListResponse, FileNameMatchMode,
+    FileOperationResponse, FileSearchRequest, FileSearchResponse, FileStatRequest,
+    FileStatResponse, HashRequest, HashResponse, HeartbeatPayload, MkdirRequest, MoveRequest,
+    RenameRequest, StreamingZipDownloadAcceptResponse, StreamingZipDownloadStartRequest,
+    TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TransferProgressPayload, UnzipRequest,
+    UploadEndRequest, UploadStartRequest, ZipRequest,
 };

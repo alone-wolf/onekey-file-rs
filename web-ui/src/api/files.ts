@@ -1,8 +1,11 @@
 import type {
   AcceptedTaskResponse,
   DeleteRequest,
+  DownloadZipRequest,
   FileListResponse,
   FileOperationResponse,
+  FileSearchApiRequest,
+  FileSearchResponse,
   FileStatResponse,
   HashRequest,
   MkdirRequest,
@@ -24,6 +27,10 @@ export async function listFiles(agentId: string, path: string): Promise<FileList
 
 export async function statFile(agentId: string, path: string): Promise<FileStatResponse> {
   return requestJson<FileStatResponse>(`/api/agents/${agentId}/file/stat?${withPath(path)}`);
+}
+
+export async function searchFiles(body: FileSearchApiRequest): Promise<FileSearchResponse> {
+  return requestJson<FileSearchResponse>(`/api/files/search`, jsonRequestOptions(body, { method: "POST" }));
 }
 
 export async function readFileContent(agentId: string, path: string): Promise<string> {
@@ -62,6 +69,8 @@ export async function remove(agentId: string, body: DeleteRequest): Promise<File
   );
 }
 
+export { remove as delete };
+
 export async function hashFile(
   agentId: string,
   body: HashRequest,
@@ -82,6 +91,16 @@ export async function downloadFileResponse(
   path: string,
 ): Promise<{ blob: Blob; response: Response }> {
   return requestBlob(`/api/agents/${agentId}/file/download?${withPath(path)}`);
+}
+
+export async function downloadZipResponse(
+  agentId: string,
+  body: DownloadZipRequest,
+): Promise<{ blob: Blob; response: Response }> {
+  return requestBlob(
+    `/api/agents/${agentId}/file/download-zip`,
+    jsonRequestOptions(body, { method: "POST" }),
+  );
 }
 
 export async function readFileBlob(

@@ -12,67 +12,85 @@
 
 ## 任务执行顺序
 
-1. `01_workspace_bootstrap.md`
-2. `02_common_protocol_models.md`
-3. `03_server_agent_gateway.md`
-4. `04_agent_runtime_connection.md`
-5. `05_file_browse_and_stat.md`
-6. `06_file_mutation_ops.md`
-7. `07_file_download_relay.md`
-8. `08_file_upload_relay.md`
-9. `09_zip_unzip_tasks.md`
-10. `10_web_console_basic.md`
-11. `11_testing_and_hardening.md`
-12. `12_web_shell_refactor.md`
-13. `13_web_navigation_and_context.md`
-14. `14_web_file_table_and_selection.md`
-15. `15_web_toolbar_and_dialogs.md`
-16. `16_web_task_panel_and_event_flow.md`
-17. `17_web_preview_and_polish.md`
-18. `18_web_navigation_history_state.md`
-19. `19_web_navigation_initial_restore.md`
-20. `20_web_navigation_popstate_restore.md`
-21. `21_web_navigation_entrypoint_unification.md`
-22. `22_web_path_bar_shell_unification.md`
-23. `23_web_path_bar_editing_flow.md`
-24. `24_web_path_bar_accessibility_and_responsive.md`
-25. `25_web_path_bar_regression_and_validation.md`
-26. `26_web_file_list_icon_foundation.md`
-27. `27_web_file_list_icon_visual_polish.md`
-28. `28_web_file_list_icon_regression_and_reuse.md`
-29. `29_common_task_result_payload.md`
-30. `30_agent_hash_async_task.md`
-31. `31_server_hash_task_api_and_state.md`
-32. `32_web_hash_task_flow.md`
-33. `33_hash_task_e2e_and_regression.md`
-34. `34_server_auth_config_and_runtime_state.md`
-35. `35_server_basic_login_and_jwt_issue.md`
-36. `36_server_jwt_middleware_and_api_protection.md`
-37. `37_server_events_ws_jwt_auth.md`
-38. `38_server_agent_token_map_and_ws_auth.md`
-39. `39_web_login_jwt_storage_and_request_injection.md`
-40. `40_web_events_auth_and_session_recovery.md`
-41. `41_auth_e2e_and_docs.md`
-42. `42_logging_schema_and_runtime_format.md`
-43. `43_agent_operation_and_transfer_logs.md`
-44. `44_server_auth_connection_logs.md`
-45. `45_server_request_task_forward_logs.md`
-46. `46_logging_regression_and_safety.md`
-47. `47_server_task_history_config_and_store.md`
-48. `48_server_task_history_restore.md`
-49. `49_server_task_history_append_integration.md`
-50. `50_server_task_history_tests_and_regression.md`
-51. `51_web_vue_workspace_and_toolchain.md`
-52. `52_web_vue_api_types_and_runtime_foundation.md`
-53. `53_web_vue_auth_bootstrap_and_app_shell.md`
-54. `54_web_vue_layout_tokens_and_panel_shell.md`
-55. `55_web_vue_read_only_browsing_flow.md`
-56. `56_web_vue_navigation_pathbar_and_history.md`
-57. `57_web_vue_file_actions_preview_and_context_menu.md`
-58. `58_web_vue_tasks_events_and_session_resilience.md`
-59. `59_web_vue_build_embed_and_runtime_switch.md`
-60. `60_web_vue_regression_validation_and_docs.md`
-61. `61_web_vue_gap_closing_task_pack.md`
+1. `001-workspace_bootstrap.md`
+2. `002-common_protocol_models.md`
+3. `003-server_agent_gateway.md`
+4. `004-agent_runtime_connection.md`
+5. `005-file_browse_and_stat.md`
+6. `006-file_mutation_ops.md`
+7. `007-file_download_relay.md`
+8. `008-file_upload_relay.md`
+9. `009-zip_unzip_tasks.md`
+10. `010-web_console_basic.md`
+11. `011-testing_and_hardening.md`
+12. `012-web_shell_refactor.md`
+13. `013-web_navigation_and_context.md`
+14. `014-web_file_table_and_selection.md`
+15. `015-web_toolbar_and_dialogs.md`
+16. `016-web_task_panel_and_event_flow.md`
+17. `017-web_preview_and_polish.md`
+18. `018-web_navigation_history_state.md`
+19. `019-web_navigation_initial_restore.md`
+20. `020-web_navigation_popstate_restore.md`
+21. `021-web_navigation_entrypoint_unification.md`
+22. `022-web_path_bar_shell_unification.md`
+23. `023-web_path_bar_editing_flow.md`
+24. `024-web_path_bar_accessibility_and_responsive.md`
+25. `025-web_path_bar_regression_and_validation.md`
+26. `026-web_file_list_icon_foundation.md`
+27. `027-web_file_list_icon_visual_polish.md`
+28. `028-web_file_list_icon_regression_and_reuse.md`
+29. `029-common_task_result_payload.md`
+30. `030-agent_hash_async_task.md`
+31. `031-server_hash_task_api_and_state.md`
+32. `032-web_hash_task_flow.md`
+33. `033-hash_task_e2e_and_regression.md`
+34. `034-server_auth_config_and_runtime_state.md`
+35. `035-server_basic_login_and_jwt_issue.md`
+36. `036-server_jwt_middleware_and_api_protection.md`
+37. `037-server_events_ws_jwt_auth.md`
+38. `038-server_agent_token_map_and_ws_auth.md`
+39. `039-web_login_jwt_storage_and_request_injection.md`
+40. `040-web_events_auth_and_session_recovery.md`
+41. `041-auth_e2e_and_docs.md`
+42. `042-logging_schema_and_runtime_format.md`
+43. `043-agent_operation_and_transfer_logs.md`
+44. `044-server_auth_connection_logs.md`
+45. `045-server_request_task_forward_logs.md`
+46. `046-logging_regression_and_safety.md`
+47. `047-server_task_history_config_and_store.md`
+48. `048-server_task_history_restore.md`
+49. `049-server_task_history_append_integration.md`
+50. `050-server_task_history_tests_and_regression.md`
+51. `051-web_vue_workspace_and_toolchain.md`
+52. `052-web_vue_api_types_and_runtime_foundation.md`
+53. `053-web_vue_auth_bootstrap_and_app_shell.md`
+54. `054-web_vue_layout_tokens_and_panel_shell.md`
+55. `055-web_vue_read_only_browsing_flow.md`
+56. `056-web_vue_navigation_pathbar_and_history.md`
+57. `057-web_vue_file_actions_preview_and_context_menu.md`
+58. `058-web_vue_tasks_events_and_session_resilience.md`
+59. `059-web_vue_build_embed_and_runtime_switch.md`
+60. `060-web_vue_regression_validation_and_docs.md`
+61. `061-web_vue_gap_closing_task_pack.md`
+62. `062-freeze_domain_and_virtual_path.md`
+63. `063-server_managed_roots_and_agents_api.md`
+64. `064-frontend_resource_store_and_unified_tree.md`
+65. `065-frontend_virtual_navigation_and_url_migration.md`
+66. `066-virtual_fs_adapter_and_file_operations.md`
+67. `067-cross_agent_task_and_transfer_mvp.md`
+68. `068-permission_readonly_capability_integration.md`
+69. `069-task_panel_events_testing_and_cleanup.md`
+70. `070-web_ui_advanced_search_task_pack.md`
+71. `076-agent_config_file_env_task_pack.md`
+72. `081-web_ui_tasks_panel_refactor_task_pack.md`
+73. `082-web_tooltip_disabled_trigger_task_pack.md`
+74. `083-streaming_zip_download_task_pack.md`
+75. `084-download_filename_encoding_task_pack.md`
+76. `085-web_ui_unified_download_action_task_pack.md`
+77. `086-server_web_ui_debug_runtime_release_embed_task_pack.md`
+78. `087-linux_x86_64_cross_compile_task_pack.md`
+79. `088-web_files_panel_home_navigation_task_pack.md`
 
 ## 任务分层
 
@@ -100,8 +118,26 @@
   - Server 任务历史 JSONL 持久化：配置、恢复、运行时追加与回归验证。
 - `T51-T60`
   - Web 前端技术栈迁移：Vue3 + TS 工程骨架、API/状态层、页面壳体、浏览与操作迁移、构建接入以及与现版高一致性回归。
-- `T61-T66`
-  - Web Vue 差距收敛任务包：图标补齐、面板刷新入口恢复、预览开关、tooltip/toast、任务面板优化与视觉密度收口。
+- `T61`
+  - Web Vue 差距收敛任务包收口。
+- `T62-T69`
+  - 分布式文件源任务包：冻结领域模型、服务端受管资源、统一虚拟树、虚拟路径导航、跨 agent 任务、权限治理与回归清理。
+- `T70-T75`
+  - `web-ui` 高级搜索任务包：搜索模型、服务端接口 MVP、前端弹窗入口、结果模式、交互复用与回归验证。
+- `T76-T80`
+  - `agent` 配置迁移任务包：`YAML + env` 双源配置、统一加载入口、显式配置错误、测试回归与文档示例收口。
+- `T81-T86`
+  - `web-ui` 任务面板重构任务包：共享展示 helper、面板视图态 composable、组件拆分、store 边界收敛、样式整理与回归验证。
+- `T83-T87`
+  - 流式 Zip 下载任务包：`download_zip` capability、协议扩展、agent 流式压缩、server relay、`web-ui` `Download as Zip` 动作拆分与联调回归。
+- `T88-T89`
+  - `web-ui` 主页层级与下载体验收口任务包：补齐 `Files Panel` 主页/agent 页、下载文件名编码修复、统一下载入口收敛与交互语义统一。
+- `T90-T94`
+  - Server Web UI 运行模式任务包：调试态继续运行时静态托管，发布态切换为静态资源嵌入，并补齐构建期校验、测试回归和 README 说明。
+- `T95-T98`
+  - Linux x86_64 交叉编译与发布任务包：补齐统一构建脚本、容器化 Linux 构建路径、前端产物前置校验、产物收口与 README 说明。
+- `T99`
+  - `onekey-runtime` 启动阶段 `build-workspace` 卡顿诊断任务包：聚焦耗时复现、锁等待排查、构建范围识别与优化建议。
 
 ## 交付标准
 
@@ -118,18 +154,31 @@
 设计来源：
 
 - [README.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/README.md)
-- [01_architecture.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/01_architecture.md)
-- [02_protocol_and_flow.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/02_protocol_and_flow.md)
-- [03_milestones.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/03_milestones.md)
-- [04_web_basic_features.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/04_web_basic_features.md)
-- [05_web_navigation_history.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/05_web_navigation_history.md)
-- [06_web_path_bar_interaction.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/06_web_path_bar_interaction.md)
-- [07_single_user_agent_auth.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/07_single_user_agent_auth.md)
-- [08_web_file_list_icon_system.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/08_web_file_list_icon_system.md)
-- [09_hash_async_task.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/09_hash_async_task.md)
-- [10_server_task_history_jsonl.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/10_server_task_history_jsonl.md)
-- [11_logging_standardization.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/11_logging_standardization.md)
-- [11_web_frontend_stack_migration.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/11_web_frontend_stack_migration.md)
-- [12_web_vue_gap_closing.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/12_web_vue_gap_closing.md)
+- [001-architecture.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/001-architecture.md)
+- [002-protocol_and_flow.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/002-protocol_and_flow.md)
+- [003-milestones.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/003-milestones.md)
+- [004-web_basic_features.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/004-web_basic_features.md)
+- [005-web_navigation_history.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/005-web_navigation_history.md)
+- [006-web_path_bar_interaction.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/006-web_path_bar_interaction.md)
+- [007-single_user_agent_auth.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/007-single_user_agent_auth.md)
+- [008-web_file_list_icon_system.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/008-web_file_list_icon_system.md)
+- [009-hash_async_task.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/009-hash_async_task.md)
+- [010-server_task_history_jsonl.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/010-server_task_history_jsonl.md)
+- [011-logging_standardization.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/011-logging_standardization.md)
+- [012-web_frontend_stack_migration.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/012-web_frontend_stack_migration.md)
+- [013-web_vue_gap_closing.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/013-web_vue_gap_closing.md)
+- [014-web_ui_optimization_plan.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/014-web_ui_optimization_plan.md)
+- [015-web_ui_advanced_search_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/015-web_ui_advanced_search_design.md)
+- [016-web_ui_tasks_panel_layout_optimization.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/016-web_ui_tasks_panel_layout_optimization.md)
+- [017-agent_distributed_file_source_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/017-agent_distributed_file_source_design.md)
+- [018-agent_config_file_env_migration.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/018-agent_config_file_env_migration.md)
+- [019-web_ui_tasks_panel_refactor_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/019-web_ui_tasks_panel_refactor_design.md)
+- [020-web_tooltip_floating_ui_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/020-web_tooltip_floating_ui_design.md)
+- [021-streaming_zip_download_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/021-streaming_zip_download_design.md)
+- [022-download_filename_encoding_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/022-download_filename_encoding_design.md)
+- [023-web_ui_unified_download_action_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/023-web_ui_unified_download_action_design.md)
+- [024-agent_root_scoped_deny_paths_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/024-agent_root_scoped_deny_paths_design.md)
+- [025-server_web_ui_debug_runtime_release_embed_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/025-server_web_ui_debug_runtime_release_embed_design.md)
+- [026-linux_x86_64_cross_compile_design.md](/Users/wolf/RustroverProjects/onekey-files-rs/docs_design/026-linux_x86_64_cross_compile_design.md)
 
 本目录关注“怎么做”，`docs_design` 关注“为什么这样设计”。

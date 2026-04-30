@@ -3,9 +3,10 @@ use std::{collections::HashMap, path::PathBuf, time::Instant};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::{SinkExt, StreamExt};
 use onekey_files_common::{
-    AgentAuthPayload, AgentRegisterPayload, ApiError, DeleteRequest, DownloadStartRequest,
-    Endpoint, Envelope, ErrorCode, FileListRequest, FileOperationResponse, FileStatRequest,
-    HashRequest, HeartbeatPayload, MkdirRequest, MoveRequest, RenameRequest, Result,
+    AgentAuthPayload, AgentRegisterPayload, ApiError, DeleteRequest, DownloadAcceptResponse,
+    DownloadStartRequest, Endpoint, Envelope, ErrorCode, FileListRequest, FileOperationResponse,
+    FileSearchRequest, FileStatRequest, HashRequest, HeartbeatPayload, MkdirRequest, MoveRequest,
+    RenameRequest, Result, StreamingZipDownloadAcceptResponse, StreamingZipDownloadStartRequest,
     TaskErrorPayload, TaskStatusPayload, TaskStatusValue, TransferChunk, TransferProgressPayload,
     UnzipRequest, UploadEndRequest, UploadStartRequest, ZipRequest, kinds,
 };
@@ -21,8 +22,18 @@ use tracing::{debug, error, info, warn};
 use crate::{archive, config::AgentConfig, fs_ops, path_guard::ensure_allowed_path};
 
 const CAPABILITIES: &[&str] = &[
-    "list_dir", "stat", "mkdir", "rename", "move", "delete", "hash", "upload", "download", "zip",
+    "list_dir",
+    "stat",
+    "mkdir",
+    "rename",
+    "move",
+    "delete",
+    "hash",
+    "upload",
+    "download",
+    "zip",
     "unzip",
+    "download_zip",
 ];
 
 struct UploadSession {
@@ -33,6 +44,72 @@ struct UploadSession {
     bytes_done: u64,
     started_at: Instant,
     next_progress_log_bytes: u64,
+}
+
+struct DownloadChunkWriter {
+    outbound: mpsc::UnboundedSender<Envelope>,
+    transfer_id: String,
+    chunk_size: usize,
+    next_seq: u64,
+    buffer: Vec<u8>,
+}
+
+impl DownloadChunkWriter {
+    fn new(
+        outbound: mpsc::UnboundedSender<Envelope>,
+        transfer_id: String,
+        chunk_size: usize,
+    ) -> Self {
+        Self {
+            outbound,
+            transfer_id,
+            chunk_size,
+            next_seq: 0,
+            buffer: Vec::with_capacity(chunk_size.max(1)),
+        }
+    }
+
+    fn flush_buffer(&mut self, force: bool) -> std::io::Result<()> {
+        while self.buffer.len() >= self.chunk_size || (force && !self.buffer.is_empty()) {
+            let chunk_len = if self.buffer.len() >= self.chunk_size && !force {
+                self.chunk_size
+            } else {
+                self.buffer.len()
+            };
+            let data = self.buffer.drain(..chunk_len).collect::<Vec<_>>();
+            let envelope = Envelope::new(
+                Endpoint::Agent,
+                Endpoint::Server,
+                kinds::TRANSFER_DOWNLOAD_CHUNK,
+                &TransferChunk {
+                    transfer_id: self.transfer_id.clone(),
+                    seq: self.next_seq,
+                    eof: false,
+                    data: STANDARD.encode(&data),
+                },
+            );
+            self.outbound.send(envelope).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "failed to send download chunk",
+                )
+            })?;
+            self.next_seq += 1;
+        }
+        Ok(())
+    }
+}
+
+impl std::io::Write for DownloadChunkWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.buffer.extend_from_slice(buf);
+        self.flush_buffer(false)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buffer(true)
+    }
 }
 
 #[derive(Clone)]
@@ -320,6 +397,32 @@ impl AgentRuntime {
                 );
                 self.respond(envelope, response, kinds::FILE_LIST_RESPONSE, outbound)
             }
+            kinds::FILE_SEARCH_REQUEST => {
+                let request: FileSearchRequest = envelope.decode().map_err(decode_error)?;
+                let started_at = Instant::now();
+                info!(
+                    component = "agent",
+                    event = "file.search",
+                    outcome = "started",
+                    agent_id = %self.config.agent_id,
+                    path = %request.base_path,
+                    recursive = request.recursive,
+                    "searching files"
+                );
+                let response = fs_ops::search_paths(&self.config.root_dirs, request).await;
+                self.log_result(
+                    "file.search",
+                    None,
+                    None,
+                    started_at,
+                    response
+                        .as_ref()
+                        .ok()
+                        .map(|payload| payload.base_path.as_str()),
+                    response.as_ref().err(),
+                );
+                self.respond(envelope, response, kinds::FILE_SEARCH_RESPONSE, outbound)
+            }
             kinds::FILE_STAT_REQUEST => {
                 let request: FileStatRequest = envelope.decode().map_err(decode_error)?;
                 let started_at = Instant::now();
@@ -458,6 +561,11 @@ impl AgentRuntime {
                 let request: DownloadStartRequest = envelope.decode().map_err(decode_error)?;
                 self.handle_download(envelope, request, outbound).await
             }
+            kinds::TRANSFER_DOWNLOAD_ZIP_START => {
+                let request: StreamingZipDownloadStartRequest =
+                    envelope.decode().map_err(decode_error)?;
+                self.handle_download_zip(envelope, request, outbound)
+            }
             kinds::TRANSFER_UPLOAD_START => {
                 let request: UploadStartRequest = envelope.decode().map_err(decode_error)?;
                 self.handle_upload_start(envelope, request, outbound, uploads)
@@ -548,7 +656,7 @@ impl AgentRuntime {
         }
 
         let file_size = metadata.len();
-        let ack = onekey_files_common::DownloadAcceptResponse {
+        let ack = DownloadAcceptResponse {
             task_id: request.task_id.clone(),
             transfer_id: request.transfer_id.clone(),
             file_name: path
@@ -678,6 +786,109 @@ impl AgentRuntime {
                 duration_ms = started_at.elapsed().as_millis() as u64,
                 "download completed"
             );
+        });
+
+        Ok(())
+    }
+
+    fn handle_download_zip(
+        &self,
+        request_env: Envelope,
+        request: StreamingZipDownloadStartRequest,
+        outbound: mpsc::UnboundedSender<Envelope>,
+    ) -> Result<()> {
+        info!(
+            component = "agent",
+            event = "download_zip",
+            outcome = "started",
+            agent_id = %self.config.agent_id,
+            task_id = %request.task_id,
+            transfer_id = %request.transfer_id,
+            path = %request.download_name,
+            sources = request.source_paths.len(),
+            "streaming zip download requested"
+        );
+        archive::validate_zip_sources(&self.config.root_dirs, &request.source_paths)?;
+
+        let ack = StreamingZipDownloadAcceptResponse {
+            task_id: request.task_id.clone(),
+            transfer_id: request.transfer_id.clone(),
+            file_name: request.download_name.clone(),
+            size: None,
+        };
+        outbound
+            .send(Envelope::request(
+                Endpoint::Agent,
+                Endpoint::Server,
+                request_env.request_id.ok_or_else(|| {
+                    ApiError::new(ErrorCode::InvalidRequest, "request id missing")
+                })?,
+                kinds::TRANSFER_DOWNLOAD_ZIP_ACCEPT,
+                &ack,
+            ))
+            .map_err(|_| {
+                ApiError::new(
+                    ErrorCode::InternalError,
+                    "failed to send streaming zip download ack",
+                )
+            })?;
+
+        let roots = self.config.root_dirs.clone();
+        let source_paths = request.source_paths.clone();
+        let task_id = request.task_id.clone();
+        let transfer_id = request.transfer_id.clone();
+        let download_name = request.download_name.clone();
+        let agent_id = self.config.agent_id.clone();
+        tokio::spawn(async move {
+            let started_at = Instant::now();
+            let transfer_id_for_job = transfer_id.clone();
+            let outbound_for_job = outbound.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let writer =
+                    DownloadChunkWriter::new(outbound_for_job, transfer_id_for_job, 16 * 1024);
+                archive::write_zip_stream(writer, &roots, &source_paths)
+            })
+            .await
+            .map_err(|error| ApiError::new(ErrorCode::InternalError, error.to_string()))
+            .and_then(|value| value);
+
+            match result {
+                Ok(_) => {
+                    info!(
+                        component = "agent",
+                        event = "download_zip",
+                        outcome = "completed",
+                        agent_id = %agent_id,
+                        task_id = %task_id,
+                        transfer_id = %ack.transfer_id,
+                        path = %download_name,
+                        duration_ms = started_at.elapsed().as_millis() as u64,
+                        "streaming zip download completed"
+                    );
+                }
+                Err(error) => {
+                    warn!(
+                        component = "agent",
+                        event = "download_zip",
+                        outcome = "failed",
+                        agent_id = %agent_id,
+                        task_id = %task_id,
+                        transfer_id = %ack.transfer_id,
+                        path = %download_name,
+                        error_code = ?error.code,
+                        error = %error,
+                        duration_ms = started_at.elapsed().as_millis() as u64,
+                        "streaming zip download failed"
+                    );
+                }
+            }
+            let end = serde_json::json!({ "transfer_id": transfer_id });
+            let _ = outbound.send(Envelope::new(
+                Endpoint::Agent,
+                Endpoint::Server,
+                kinds::TRANSFER_DOWNLOAD_END,
+                &end,
+            ));
         });
 
         Ok(())

@@ -8,6 +8,9 @@ export type ErrorCode =
   | "AGENT_UNAUTHORIZED"
   | "INVALID_CONFIGURATION"
   | "INVALID_PATH"
+  | "ROOT_NOT_FOUND"
+  | "VIRTUAL_PATH_INVALID"
+  | "VIRTUAL_PATH_OUT_OF_SCOPE"
   | "FILE_NOT_FOUND"
   | "PERMISSION_DENIED"
   | "ALREADY_EXISTS"
@@ -28,6 +31,7 @@ export interface ApiError {
 
 export type AgentStatus = "online" | "offline";
 export type FileEntryType = "file" | "directory" | "symlink" | "other";
+export type FileNameMatchMode = "contains" | "exact" | "prefix" | "suffix";
 export type TransferDirection = "upload" | "download";
 export type TaskStatusValue = "accepted" | "running" | "completed" | "failed" | "cancelled";
 
@@ -66,6 +70,18 @@ export interface AgentNode {
   root_dirs: string[];
 }
 
+export interface ManagedRoot {
+  root_id: string;
+  agent_id: string;
+  alias: string;
+  display_name: string;
+  real_path: string;
+  virtual_path_prefix: string;
+  readonly: boolean;
+  visible: boolean;
+  capabilities: string[];
+}
+
 export interface FileEntry {
   path: string;
   name: string;
@@ -84,6 +100,35 @@ export interface FileListResponse {
 
 export interface FileStatResponse {
   entry: FileEntry;
+}
+
+export interface FileSearchRequest {
+  base_path: string;
+  recursive: boolean;
+  name?: string | null;
+  name_match_mode: FileNameMatchMode;
+  file_types: FileEntryType[];
+  extensions: string[];
+  size_min?: number | null;
+  size_max?: number | null;
+  modified_after?: IsoDateTime | null;
+  modified_before?: IsoDateTime | null;
+  include_hidden: boolean;
+  case_sensitive: boolean;
+  limit: number;
+}
+
+export interface FileSearchApiRequest extends FileSearchRequest {
+  agent_id: string;
+}
+
+export interface FileSearchResponse {
+  base_path: string;
+  items: FileEntry[];
+  total: number;
+  truncated: boolean;
+  took_ms: number;
+  agent_time: IsoDateTime;
 }
 
 export interface FileOperationResponse {
@@ -105,6 +150,10 @@ export interface TaskSummary {
   status: string;
   path: string | null;
   message: string | null;
+  source_agent_id?: string | null;
+  target_agent_id?: string | null;
+  source_virtual_paths?: string[] | null;
+  target_virtual_path?: string | null;
   result?: unknown;
   updated_at: IsoDateTime;
 }
@@ -140,6 +189,13 @@ export interface DownloadAcceptResponse {
   size: number;
 }
 
+export interface StreamingZipDownloadAcceptResponse {
+  task_id: string;
+  transfer_id: string;
+  file_name: string;
+  size?: number | null;
+}
+
 export interface TaskListResponse {
   tasks: TaskSummary[];
 }
@@ -157,6 +213,11 @@ export interface ServerEvent<TPayload = unknown> {
 
 export interface MkdirRequest {
   path: string;
+}
+
+export interface DownloadZipRequest {
+  source_paths: string[];
+  download_name: string;
 }
 
 export interface RenameRequest {
@@ -194,4 +255,11 @@ export interface UnzipRequest {
   archive_path: string;
   target_dir: string;
   overwrite: boolean;
+}
+
+export interface CopyVirtualPathsRequest {
+  source_virtual_paths: string[];
+  target_virtual_path: string;
+  overwrite: boolean;
+  conflict_policy?: string | null;
 }

@@ -1,54 +1,21 @@
 <script setup lang="ts">
-import { formatApiDateValue } from "@/lib/datetime";
-import type { IsoDateTime } from "@/types/api";
+import {
+  formatTaskKind,
+  formatTaskUpdatedAt,
+  getTaskAgentLabel,
+  getTaskPrimaryCopy,
+  getTaskSecondaryCopy,
+  summarizeTransferProgress,
+} from "@/lib/tasks-panel";
+import type { TaskItem } from "@/types/tasks-panel";
 const props = defineProps<{
-  task: {
-    task_id: string;
-    agent_id: string;
-    kind: string;
-    status: string;
-    path: string | null;
-    message: string | null;
-    result?: unknown;
-    updated_at: IsoDateTime;
-  };
+  task: TaskItem;
   selected?: boolean;
 }>();
 
 const emit = defineEmits<{
   select: [taskId: string];
 }>();
-
-function formatKind(value: string): string {
-  return value
-    .split(".")
-    .filter(Boolean)
-    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
-    .join(" ");
-}
-
-function summarizeResult(result: unknown): string {
-  if (!result) {
-    return "";
-  }
-
-  if (typeof result === "string") {
-    return result;
-  }
-
-  if (typeof result === "object") {
-    const pairs = Object.entries(result as Record<string, unknown>).slice(0, 2);
-    return pairs
-      .map(([key, value]) => `${key}: ${String(value)}`)
-      .join(" • ");
-  }
-
-  return String(result);
-}
-
-function formatUpdatedAt(value: typeof props.task.updated_at): string {
-  return formatApiDateValue(value);
-}
 </script>
 
 <template>
@@ -61,20 +28,30 @@ function formatUpdatedAt(value: typeof props.task.updated_at): string {
     >
       <div class="task-copy">
         <div class="task-title-row">
-          <strong>{{ formatKind(props.task.kind) }}</strong>
-          <span class="task-agent-chip">{{ props.task.agent_id || "server" }}</span>
+          <strong>{{ formatTaskKind(props.task.kind) }}</strong>
+          <span class="task-agent-chip">
+            {{ getTaskAgentLabel(props.task) }}
+          </span>
         </div>
-        <span class="task-primary-copy">{{ props.task.path || props.task.message || "No path" }}</span>
-        <span v-if="props.task.message && props.task.message !== props.task.path" class="task-secondary-copy">
-          {{ props.task.message }}
+        <span class="task-primary-copy">
+          {{ getTaskPrimaryCopy(props.task) }}
         </span>
-        <span v-else-if="summarizeResult(props.task.result)" class="task-secondary-copy">
-          {{ summarizeResult(props.task.result) }}
+        <span
+          v-if="props.task.source_virtual_paths?.length"
+          class="task-secondary-copy"
+        >
+          From {{ props.task.source_virtual_paths[0] }}
+        </span>
+        <span v-if="getTaskSecondaryCopy(props.task)" class="task-secondary-copy">
+          {{ getTaskSecondaryCopy(props.task) }}
+        </span>
+        <span v-if="summarizeTransferProgress(props.task)" class="task-secondary-copy">
+          {{ summarizeTransferProgress(props.task) }}
         </span>
       </div>
       <div class="task-meta">
         <span class="task-status-pill" :class="`status-${props.task.status}`">{{ props.task.status }}</span>
-        <small>{{ formatUpdatedAt(props.task.updated_at) }}</small>
+        <small>{{ formatTaskUpdatedAt(props.task.updated_at) }}</small>
         <small class="task-id-copy">{{ props.task.task_id }}</small>
       </div>
     </button>

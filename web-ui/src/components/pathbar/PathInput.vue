@@ -11,7 +11,6 @@ const emit = defineEmits<{
   "update:modelValue": [value: string];
   submit: [];
   cancel: [];
-  blur: [];
   "composition-start": [];
   "composition-end": [];
 }>();
@@ -55,7 +54,6 @@ onMounted(() => {
       :value="modelValue"
       class="pathbar-input"
       type="text"
-      @blur="emit('blur')"
       @compositionend="emit('composition-end')"
       @compositionstart="emit('composition-start')"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"

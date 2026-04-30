@@ -44,6 +44,64 @@ pub struct FileListResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileNameMatchMode {
+    Contains,
+    Exact,
+    Prefix,
+    Suffix,
+}
+
+impl Default for FileNameMatchMode {
+    fn default() -> Self {
+        Self::Contains
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileSearchRequest {
+    pub base_path: String,
+    #[serde(default)]
+    pub recursive: bool,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub name_match_mode: FileNameMatchMode,
+    #[serde(default)]
+    pub file_types: Vec<crate::FileEntryType>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub size_min: Option<u64>,
+    #[serde(default)]
+    pub size_max: Option<u64>,
+    #[serde(default)]
+    pub modified_after: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub modified_before: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default = "default_search_limit")]
+    pub limit: usize,
+}
+
+const fn default_search_limit() -> usize {
+    500
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileSearchResponse {
+    pub base_path: String,
+    pub items: Vec<FileEntry>,
+    pub total: usize,
+    pub truncated: bool,
+    pub took_ms: u64,
+    pub agent_time: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileStatRequest {
     pub path: String,
 }
@@ -116,6 +174,29 @@ pub struct DownloadAcceptResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DownloadZipRequest {
+    pub source_paths: Vec<String>,
+    pub download_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StreamingZipDownloadStartRequest {
+    pub task_id: String,
+    pub transfer_id: String,
+    pub source_paths: Vec<String>,
+    pub download_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StreamingZipDownloadAcceptResponse {
+    pub task_id: String,
+    pub transfer_id: String,
+    pub file_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UploadStartRequest {
     pub task_id: String,
     pub transfer_id: String,
@@ -143,6 +224,15 @@ pub struct UnzipRequest {
     pub archive_path: String,
     pub target_dir: String,
     pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CopyRequest {
+    pub source_virtual_paths: Vec<String>,
+    pub target_virtual_path: String,
+    pub overwrite: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_policy: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -32,7 +32,8 @@
 - 旧版原生静态前端仍保留在 `web/static/` 作为迁移基线
 - 新版 `Vue 3 + TypeScript + Vite` 前端位于 `web-ui/`
 - 默认构建产物输出到 `web/dist/`
-- `server` 当前默认以运行时静态托管方式提供 `web/dist/` 中的新前端页面
+- `server` 在 `debug` 构建下以运行时静态托管方式提供 `web/dist/`
+- `server` 在 `release` 构建下会把 `web/dist/` 静态资源嵌入二进制
 
 ## 仓库结构
 
@@ -44,6 +45,7 @@ crates/
   agent/
 web/
 docs_design/
+docs_plan/
 docs_dev/
 ```
 
@@ -82,7 +84,108 @@ web/dist/app.js
 web/dist/style.css
 ```
 
-这些文件会被 `server` 在运行时直接从 `web/dist/` 读取并对外提供。
+这些文件会作为 `server` 的统一前端产物来源：
+
+- `debug`
+  - `server` 在运行时直接从 `web/dist/` 读取
+- `release`
+  - `server` 在构建时把它们嵌入二进制
+
+推荐使用方式：
+
+```bash
+cd web-ui
+npm install
+npm run build
+```
+
+然后：
+
+- 本地调试
+
+  ```bash
+  cargo run -p onekey-files-server
+  ```
+
+- 发布构建
+
+  ```bash
+  cargo build --release -p onekey-files-server
+  ```
+
+说明：
+
+- `release` 运行时不再依赖外部 `web/dist/`
+- 但执行 `release` 构建前，仍需要先准备好 `web/dist/`
+
+## 构建 Linux x86_64 版本
+
+如果你要把当前项目构建成适用于 `Linux x86_64` 的版本，仓库里现在提供了统一脚本：
+
+```bash
+./scripts/build-linux-x86_64.sh
+```
+
+脚本会构建：
+
+- `onekey-files-server`
+- `onekey-files-agent`
+
+并把产物统一输出到：
+
+```text
+dist/linux-x86_64/
+```
+
+其中默认还会附带：
+
+- `onekey-file-agent.example.yaml`
+
+### 前置条件
+
+执行脚本前，先确保 `server` 发布态需要的前端产物已经存在：
+
+```bash
+cd web-ui
+npm install
+npm run build
+cd ..
+```
+
+### 构建模式
+
+- 当前主机如果本身就是 `Linux x86_64`
+  - 脚本会直接调用本机 `cargo` 构建 `x86_64-unknown-linux-gnu`
+- 当前主机如果不是 `Linux x86_64`，例如 `macOS`
+  - 脚本会自动改用 `Docker` 的 `linux/amd64` 容器完成构建
+
+这样做的原因是：
+
+- 在 `macOS` 上直接执行 `cargo build --target x86_64-unknown-linux-gnu`
+- 最终链接阶段会落到本机 `cc/ld`
+- 本机链接器无法处理 Linux GNU ELF 目标
+
+因此这里采用“原生 Linux 直编 + 非 Linux 主机容器化构建”的统一方案。
+
+### 常用用法
+
+只看将要执行的命令：
+
+```bash
+./scripts/build-linux-x86_64.sh --dry-run
+```
+
+指定 Docker 镜像：
+
+```bash
+ONEKEY_LINUX_X86_64_IMAGE=rust:latest ./scripts/build-linux-x86_64.sh
+```
+
+指定输出目录：
+
+```bash
+ONEKEY_LINUX_X86_64_OUTPUT_DIR=dist/release/linux-x86_64 ./scripts/build-linux-x86_64.sh
+```
 
 ## Server 配置
 
@@ -137,10 +240,52 @@ cargo run -p onekey-files-server
 
 ## Agent 配置
 
-Agent 也从环境变量读取配置。
+Agent 现支持三层配置来源，优先级如下：
+
+```text
+Env > Config File > Default
+```
+
+推荐用法：
+
+- 稳定配置放在 `YAML` 配置文件
+- 敏感项如 `ONEKEY_AGENT_TOKEN` 优先通过 env 注入
+- 临时覆盖项继续直接用 env
+
+### Agent 配置文件
+
+默认会在当前工作目录查找：
+
+- `onekey-agent.yaml`
+
+也可以通过以下环境变量显式指定路径：
+
+- `ONEKEY_AGENT_CONFIG_PATH`
+
+如果设置了 `ONEKEY_AGENT_CONFIG_PATH` 但文件不存在，`agent` 会在启动阶段直接失败。
+
+最小示例：
+
+```yaml
+server_url: ws://127.0.0.1:8080/ws/agent
+agent_id: agent-local-01
+display_name: Local Agent
+hostname: local-devbox
+root_dirs:
+  - /tmp/onekey-demo
+heartbeat_secs: 3
+reconnect_secs: 2
+```
+
+仓库中也提供了一份可直接复制的示例：
+
+- `onekey-agent.example.yaml`
+
+### Agent 环境变量
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
+| `ONEKEY_AGENT_CONFIG_PATH` | 空 | 显式指定 `agent` 配置文件路径 |
 | `ONEKEY_AGENT_SERVER_URL` | `ws://127.0.0.1:8080/ws/agent` | Server 的 agent WebSocket 地址 |
 | `ONEKEY_AGENT_ID` | `agent-dev-001` | Agent 唯一标识 |
 | `ONEKEY_AGENT_TOKEN` | 空 | Agent Bearer token；当 server 配置了 `ONEKEY_AGENT_TOKENS_MAP` 时必须提供 |
@@ -152,16 +297,35 @@ Agent 也从环境变量读取配置。
 
 说明：
 
+- 未提供配置文件时，`agent` 仍兼容当前纯 env 启动方式。
 - `ONEKEY_AGENT_ROOT_DIRS` 很重要，agent 只能访问这些根目录之内的路径。
 - 多个根目录示例：
   - `/data,/tmp/demo`
 - 如果不配置 `ONEKEY_AGENT_ROOT_DIRS`，默认暴露 agent 进程的当前工作目录。
+- 如果 env 与配置文件同时提供同一字段，env 优先。
+- 推荐把 `ONEKEY_AGENT_TOKEN` 留在 env 中，而不是写入配置文件。
 
 ### Agent 启动示例
 
 最小启动：
 
 ```bash
+cargo run -p onekey-files-agent
+```
+
+使用默认配置文件启动：
+
+```bash
+cp onekey-file-agent.example.yaml onekey-agent.yaml
+ONEKEY_AGENT_TOKEN=agent-local-01-token \
+cargo run -p onekey-files-agent
+```
+
+使用显式配置文件路径：
+
+```bash
+ONEKEY_AGENT_CONFIG_PATH=/etc/onekey/onekey-agent.yaml \
+ONEKEY_AGENT_TOKEN=agent-local-01-token \
 cargo run -p onekey-files-agent
 ```
 
@@ -397,6 +561,18 @@ curl "http://127.0.0.1:8080/api/agents/agent-local-01/file/download?path=/tmp/on
   -o downloaded.txt
 ```
 
+### 下载为 Zip
+
+用于“目录 / 多选内容导出下载”场景。
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/agents/agent-local-01/file/download-zip \
+  -H "authorization: Bearer <jwt>" \
+  -H "content-type: application/json" \
+  -d '{"source_paths":["/tmp/onekey-demo/docs","/tmp/onekey-demo/uploaded.txt"],"download_name":"selected-items.zip"}' \
+  -o selected-items.zip
+```
+
 ### 压缩
 
 ```bash
@@ -514,6 +690,10 @@ ONEKEY_LOG_FORMAT=json
 
 - 不支持断点续传
 - `zip/unzip` 仅支持 `zip`
+- `download-zip` 当前要求所有 `source_paths` 在同一个 agent 上
+- `Download as Zip` 与 `Zip` 是两种不同语义：
+  - `Download as Zip`：动态打包后直接下载
+  - `Zip`：在 agent 上生成一个真实 zip 文件
 - Web 页面是基础管理界面，不是完整产品 UI
 - 任务状态目前以最小实现为主
 - Web 登录目前是单用户模型

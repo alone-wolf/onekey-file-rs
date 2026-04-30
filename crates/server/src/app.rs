@@ -5,18 +5,8 @@ use axum::{
     routing::{get, post},
 };
 use tokio::{net::TcpListener, sync::watch};
-use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{auth_middleware, config::ServerConfig, handlers, state::AppState};
-
-fn web_ui_router() -> Router<AppState> {
-    Router::new()
-        .route_service("/", ServeFile::new("web/dist/index.html"))
-        .route_service("/app.js", ServeFile::new("web/dist/app.js"))
-        .route_service("/style.css", ServeFile::new("web/dist/style.css"))
-        .nest_service("/assets", ServeDir::new("web/dist/assets"))
-        .nest_service("/chunks", ServeDir::new("web/dist/chunks"))
-}
+use crate::{auth_middleware, config::ServerConfig, handlers, state::AppState, web_ui};
 
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
@@ -24,8 +14,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/me", get(handlers::auth_me))
         .route("/api/auth/logout", post(handlers::auth_logout))
         .route("/api/agents", get(handlers::list_agents))
+        .route("/api/v1/agents", get(handlers::list_agents_v1))
+        .route("/api/v1/roots", get(handlers::list_roots))
+        .route("/api/v1/roots/{root_id}", get(handlers::get_root))
         .route("/api/tasks", get(handlers::list_tasks))
         .route("/api/tasks/{task_id}", get(handlers::get_task))
+        .route("/api/v1/fs/copy", post(handlers::copy_virtual_paths))
+        .route("/api/files/search", post(handlers::search_files))
         .route("/api/agents/{agent_id}/files", get(handlers::list_files))
         .route("/api/agents/{agent_id}/file/stat", get(handlers::stat_file))
         .route(
@@ -51,6 +46,10 @@ pub fn router(state: AppState) -> Router {
             get(handlers::download_file),
         )
         .route(
+            "/api/agents/{agent_id}/file/download-zip",
+            post(handlers::download_zip),
+        )
+        .route(
             "/api/agents/{agent_id}/file/upload",
             post(handlers::upload_file),
         )
@@ -70,7 +69,7 @@ pub fn router(state: AppState) -> Router {
         .route("/ws/agent", get(handlers::agent_ws))
         .route("/api/ws/events", get(handlers::client_event_ws))
         .merge(protected)
-        .merge(web_ui_router())
+        .merge(web_ui::router())
         .with_state(state)
 }
 

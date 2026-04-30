@@ -8,11 +8,8 @@ import type {
 } from "@/types/api";
 import { listTasks } from "@/api/tasks";
 import { compareApiDateValues } from "@/lib/datetime";
-
-interface TaskItem extends TaskSummary {
-  bytesDone?: number;
-  bytesTotal?: number | null;
-}
+import { isActiveTaskStatus, isFailedTaskStatus, normalizeTaskStatus } from "@/lib/tasks-panel";
+import type { TaskItem } from "@/types/tasks-panel";
 
 const TASK_STATUS_PRIORITY: Record<string, number> = {
   running: 0,
@@ -33,8 +30,8 @@ function compareDateValues(left: IsoDateTime | null | undefined, right: IsoDateT
 }
 
 function compareTasksForDisplay(left: TaskItem, right: TaskItem): number {
-  const leftStatus = String(left?.status || "").toLowerCase();
-  const rightStatus = String(right?.status || "").toLowerCase();
+  const leftStatus = normalizeTaskStatus(left?.status);
+  const rightStatus = normalizeTaskStatus(right?.status);
   const leftPriority = TASK_STATUS_PRIORITY[leftStatus] ?? Number.MAX_SAFE_INTEGER;
   const rightPriority = TASK_STATUS_PRIORITY[rightStatus] ?? Number.MAX_SAFE_INTEGER;
   if (leftPriority !== rightPriority) {
@@ -61,6 +58,7 @@ async function loadTaskList(): Promise<void> {
   state.loading = true;
   try {
     const response = await listTasks();
+    state.items.clear();
     for (const task of response.tasks) {
       upsertTask(task);
     }
@@ -130,13 +128,10 @@ export function useTasksStore() {
     sortedTasks: computed(() => Array.from(state.items.values()).sort(compareTasksForDisplay)),
     taskCount: computed(() => state.items.size),
     activeTaskCount: computed(() =>
-      Array.from(state.items.values()).filter((task) => {
-        const status = String(task.status || "").toLowerCase();
-        return status === "running" || status === "accepted";
-      }).length,
+      Array.from(state.items.values()).filter((task) => isActiveTaskStatus(task.status)).length,
     ),
     failedTaskCount: computed(
-      () => Array.from(state.items.values()).filter((task) => String(task.status) === "failed").length,
+      () => Array.from(state.items.values()).filter((task) => isFailedTaskStatus(task.status)).length,
     ),
     loadTaskList,
     applyTaskSummary,

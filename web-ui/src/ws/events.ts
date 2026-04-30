@@ -5,6 +5,7 @@ const knownEventKinds = new Set<KnownServerEventKind>([
   "agent.status.changed",
   "task.seeded",
   "task.status",
+  "task.status.changed",
   "task.error",
   "transfer.progress",
 ]);

@@ -12,7 +12,8 @@ const emit = defineEmits<{
   <label class="filter-shell">
     <input
       :value="modelValue"
-      placeholder="Filter by name"
+      aria-label="Quick Filter current folder"
+      placeholder="Quick Filter current folder"
       type="text"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     />
